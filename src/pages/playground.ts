@@ -1,0 +1,383 @@
+import type { Page } from '../main';
+import { h, clear, panel, fmt, helpBtn, toast, checkbox, num, select } from '../ui/dom';
+import { SimView } from '../ui/simview';
+import { workspace } from '../core/workspace';
+import { compileWorkspace, errorBanner } from './common';
+import { Names, MjModel, MjData, INTEGRATORS, JNT_NAMES } from '../core/mujoco';
+import { LiveChart } from '../ui/chart';
+import { CodeEditor } from '../ui/codeEditor';
+import { download } from '../core/files';
+import { setThumbProvider } from '../core/actions';
+import { thumb } from './viewer';
+
+const SCRIPT_TEMPLATES: Record<string, { label: string; code: string }> = {
+  sine: {
+    label: '사인파 입력',
+    code: `// 모든 액추에이터에 서로 다른 위상의 사인파를 입력합니다.
+function control(model, data, t) {
+  const amp = 0.5, freq = 0.5; // 진폭, 주파수(Hz)
+  for (let i = 0; i < model.nu; i++) {
+    const lo = model.actuator_ctrlrange[2 * i], hi = model.actuator_ctrlrange[2 * i + 1];
+    const mid = (lo + hi) / 2, half = (hi - lo) / 2 || 1;
+    data.ctrl[i] = mid + amp * half * Math.sin(2 * Math.PI * freq * t + i);
+  }
+}`,
+  },
+  pd: {
+    label: 'PD 제어 (목표 각도)',
+    code: `// motor 액추에이터가 연결된 관절을 목표 위치로 PD 제어합니다.
+// (position 액추에이터라면 data.ctrl에 목표값을 바로 넣으면 됩니다)
+const target = 0.8;     // 목표 관절값 [rad 또는 m]
+const kp = 30, kd = 3;  // 게인
+function control(model, data, t) {
+  for (let i = 0; i < model.nu; i++) {
+    const j = model.actuator_trnid[2 * i];          // 액추에이터 i가 구동하는 관절 id
+    const q = data.qpos[model.jnt_qposadr[j]];      // 관절 위치
+    const v = data.qvel[model.jnt_dofadr[j]];       // 관절 속도
+    data.ctrl[i] = kp * (target - q) - kd * v;
+  }
+}`,
+  },
+  bang: {
+    label: '뱅뱅 (2초 주기)',
+    code: `// 2초마다 최대/최소 입력을 번갈아 줍니다.
+function control(model, data, t) {
+  const on = Math.floor(t / 2) % 2 === 0;
+  for (let i = 0; i < model.nu; i++) {
+    data.ctrl[i] = on ? model.actuator_ctrlrange[2 * i + 1] : model.actuator_ctrlrange[2 * i];
+  }
+}`,
+  },
+  sensor: {
+    label: '센서 읽기 + 로그',
+    code: `// 센서 값을 읽어 제어에 사용하는 예시. console.log는 브라우저 개발자도구(F12)에 표시됩니다.
+let last = 0;
+function control(model, data, t) {
+  if (model.nsensor > 0 && t - last > 0.5) {
+    last = t;
+    console.log('t=' + t.toFixed(2), 'sensor0 =', data.sensordata[0]);
+  }
+  // 예: 첫 센서 값이 양수면 첫 액추에이터를 음의 방향으로
+  if (model.nu > 0 && model.nsensor > 0) data.ctrl[0] = -Math.sign(data.sensordata[0]) * 0.5;
+}`,
+  },
+};
+
+export const playgroundPage: Page = {
+  id: 'playground', title: '플레이그라운드', icon: '🎮', help: 'playground', desc: '실시간 물리 시뮬레이션과 제어 실험',
+  mount(el) {
+    const center = h('div', { class: 'center' });
+    const msg = h('div', { class: 'msg-host' });
+    const transport = h('div', { class: 'transport' });
+    const tabsHead = h('div', { class: 'tabs' });
+    const tabsBody = h('div', { class: 'tab-body' });
+    const right = h('div', { class: 'side right wide' }, tabsHead, tabsBody);
+    el.append(h('div', { class: 'two-col' }, h('div', { class: 'center-col' }, msg, transport, center), right));
+    const view = new SimView(center, { physics: true, perturb: true, helpId: 'view-controls' });
+    setThumbProvider(() => thumb(view));
+    view.onUnstable = (m) => { toast(m, 'error', 6000); syncTransport(); };
+
+    let model: MjModel | null = null;
+    let names: Names;
+    let ctrlSliders: { inp: HTMLInputElement; val: HTMLElement }[] = [];
+    let script: ((m: MjModel, d: MjData, t: number) => void) | null = null;
+    let scriptErr: HTMLElement;
+    let chart: LiveChart;
+    let signals: { label: string; get: (d: MjData) => number }[] = [];
+    let chosen = new Set<number>();
+    let recording: number[][] | null = null;
+    let recEvery = 5, recCount = 0;
+    let recInfo: HTMLElement;
+    let stateEls: { el: HTMLElement; get: (d: MjData) => string }[] = [];
+    let activeTab = 'ctrl';
+
+    // ---------- transport ----------
+    const playBtn = h('button', { class: 'btn primary', tip: '재생 / 일시정지 (Space)' }, '▶ 재생');
+    const syncTransport = () => { playBtn.textContent = view.running ? '⏸ 일시정지' : '▶ 재생'; playBtn.classList.toggle('primary', !view.running); };
+    playBtn.onclick = () => { view.running = !view.running; syncTransport(); };
+    const speedSel = select(['0.1', '0.25', '0.5', '1', '2', '4'].map((v) => ({ value: v, label: v + 'x' })), '1', (v) => (view.speed = parseFloat(v)));
+    transport.append(
+      playBtn,
+      h('button', { class: 'btn', tip: '한 스텝 진행 (→, 일시정지 상태에서)', onclick: () => { view.running = false; syncTransport(); view.stepOnce(); } }, '⏭ 스텝'),
+      h('button', { class: 'btn', tip: '초기 상태로 리셋 (Backspace) — 키프레임이 있으면 첫 키프레임으로', onclick: () => doReset() }, '↺ 리셋'),
+      h('span', { class: 'tb-lbl', tip: '시뮬레이션 속도 배율 (실시간 대비)' }, '속도'), speedSel,
+      h('div', { class: 'grow' }),
+      h('span', { class: 'muted small' }, 'Ctrl+드래그: 바디 끌기'),
+      helpBtn('playground'));
+
+    const doReset = () => {
+      view.reset();
+      chart?.clear();
+      syncCtrl(true);
+    };
+
+    // ---------- tabs ----------
+    const TABS: [string, string, () => HTMLElement][] = [
+      ['ctrl', '제어', () => buildCtrl()],
+      ['state', '상태', () => buildState()],
+      ['opt', '물리 옵션', () => buildOpt()],
+      ['plot', '그래프', () => buildPlot()],
+      ['script', '스크립트', () => buildScript()],
+      ['rec', '기록', () => buildRec()],
+    ];
+    const tabCache = new Map<string, HTMLElement>();
+    const showTab = (id: string) => {
+      activeTab = id;
+      for (const b of Array.from(tabsHead.children)) b.classList.toggle('active', (b as HTMLElement).dataset.tab === id);
+      clear(tabsBody);
+      let c = tabCache.get(id);
+      if (!c) { c = TABS.find((t) => t[0] === id)![2](); tabCache.set(id, c); }
+      tabsBody.appendChild(c);
+    };
+    for (const [id, label] of TABS) tabsHead.appendChild(h('button', { class: 'tab', 'data-tab': id, onclick: () => showTab(id) }, label));
+
+    // ---------- control ----------
+    const buildCtrl = () => {
+      const m = model!;
+      const box = h('div');
+      ctrlSliders = [];
+      if (!m.nu) box.appendChild(panel('액추에이터', 'concept-actuators', h('p', { class: 'muted' }, '이 모델에는 액추에이터가 없습니다. Ctrl+드래그로 바디를 끌거나, MJCF 에디터에서 <actuator>를 추가해 보세요.')));
+      else {
+        const grid = h('div', { class: 'slider-grid' });
+        for (let i = 0; i < m.nu; i++) {
+          const limited = m.actuator_ctrllimited[i];
+          const lo = limited ? m.actuator_ctrlrange[2 * i] : -1, hi = limited ? m.actuator_ctrlrange[2 * i + 1] : 1;
+          const inp = h('input', { type: 'range', min: String(lo), max: String(hi), step: String((hi - lo) / 400), value: String(view.data!.ctrl[i]) }) as HTMLInputElement;
+          const val = h('span', { class: 'sv' }, fmt(view.data!.ctrl[i]));
+          inp.oninput = () => { if (!script) view.data!.ctrl[i] = parseFloat(inp.value); val.textContent = fmt(+inp.value); };
+          inp.ondblclick = () => { inp.value = '0'; inp.dispatchEvent(new Event('input')); };
+          ctrlSliders.push({ inp, val });
+          grid.appendChild(h('div', { class: 'slider-row', tip: `ctrlrange ${fmt(lo)} ~ ${fmt(hi)}${limited ? '' : ' (제한 없음: ±1 표시)'} · 더블클릭하면 0` }, h('label', null, names.actuator(i)), inp, val));
+        }
+        box.appendChild(panel(`액추에이터 (${m.nu})`, 'concept-actuators', grid,
+          h('div', { class: 'row gap' }, h('button', { class: 'btn small', onclick: () => { view.data!.ctrl.fill(0); syncCtrl(true); } }, '모두 0으로'),
+            h('span', { class: 'muted small' }, '스크립트가 실행 중이면 슬라이더는 값 표시만 합니다'))));
+      }
+      if (m.nkey) {
+        const keys = h('div', { class: 'row gap wrap' });
+        for (let k = 0; k < m.nkey; k++) keys.appendChild(h('button', { class: 'btn small', onclick: () => { view.resetToKey(k); syncCtrl(true); } }, '🔑 ' + names.key(k)));
+        box.appendChild(panel('키프레임', 'concept-mjcf-structure', keys));
+      }
+      box.appendChild(panel('마우스로 힘 가하기', 'view-controls', h('p', { class: 'small' }, h('b', null, 'Ctrl + 왼쪽 드래그'), '로 바디를 잡아당길 수 있습니다. 노란 선이 가해지는 스프링 힘을 나타냅니다. 바디를 클릭하면 선택(하이라이트)됩니다.')));
+      return box;
+    };
+    const syncCtrl = (force = false) => {
+      if (!view.data) return;
+      ctrlSliders.forEach((s, i) => {
+        if (force || script) { s.inp.value = String(view.data!.ctrl[i]); s.val.textContent = fmt(view.data!.ctrl[i]); }
+      });
+    };
+
+    // ---------- state ----------
+    const buildState = () => {
+      const m = model!;
+      stateEls = [];
+      const tbl = h('table', { class: 'kv state' }, h('tr', null, h('th', null, '관절'), h('th', null, '종류'), h('th', null, 'qpos'), h('th', null, 'qvel')));
+      for (let j = 0; j < m.njnt; j++) {
+        const t = m.jnt_type[j], qa = m.jnt_qposadr[j], da = m.jnt_dofadr[j];
+        const nq = t === 0 ? 7 : t === 1 ? 4 : 1, nv = t === 0 ? 6 : t === 1 ? 3 : 1;
+        const q = h('td', { class: 'mono' }), v = h('td', { class: 'mono' });
+        stateEls.push({ el: q, get: (d) => Array.from(d.qpos.subarray(qa, qa + nq) as Float64Array).map((x) => fmt(x, 3)).join(' ') });
+        stateEls.push({ el: v, get: (d) => Array.from(d.qvel.subarray(da, da + nv) as Float64Array).map((x) => fmt(x, 3)).join(' ') });
+        tbl.appendChild(h('tr', null, h('th', null, names.joint(j)), h('td', null, JNT_NAMES[t]), q, v));
+      }
+      const box = h('div', null, panel('관절 상태', 'concept-body-geom-joint', tbl));
+      if (m.nsensor) {
+        const st = h('table', { class: 'kv state' });
+        for (let s = 0; s < m.nsensor; s++) {
+          const adr = m.sensor_adr[s], dim = m.sensor_dim[s];
+          const td = h('td', { class: 'mono' });
+          stateEls.push({ el: td, get: (d) => Array.from(d.sensordata.subarray(adr, adr + dim) as Float64Array).map((x) => fmt(x, 3)).join(' ') });
+          st.appendChild(h('tr', null, h('th', null, names.sensor(s)), td));
+        }
+        box.appendChild(panel('센서', 'concept-sensors', st));
+      }
+      const misc = h('table', { class: 'kv' });
+      const add = (k: string, f: (d: MjData) => string) => { const td = h('td', { class: 'mono' }); stateEls.push({ el: td, get: f }); misc.appendChild(h('tr', null, h('th', null, k), td)); };
+      add('시간', (d) => d.time.toFixed(4) + ' s');
+      add('접촉 수 (ncon)', (d) => String(d.ncon));
+      add('제약 수 (nefc)', (d) => String(d.nefc));
+      add('에너지 (위치/운동)', (d) => { const e = d.energy; return e ? `${fmt(e[0])} / ${fmt(e[1])}` : '-'; });
+      box.appendChild(panel('시뮬레이션', 'concept-solver-options', misc));
+      return box;
+    };
+
+    // ---------- options ----------
+    const buildOpt = () => {
+      const m = model!;
+      const opt = view.opt;
+      const g = opt.gravity as Float64Array;
+      const g0 = [g[0], g[1], g[2]];
+      const contactOn = !(opt.disableflags & 16);
+      const box = h('div');
+      box.appendChild(panel('물리 옵션', 'concept-solver-options',
+        checkbox('중력 켜기', !(opt.disableflags & 128), (v) => { opt.disableflags = v ? opt.disableflags & ~128 : opt.disableflags | 128; }, '중력 비활성화 플래그(mjDSBL_GRAVITY) 토글'),
+        h('div', { class: 'field-row' }, h('span', null, '중력 벡터'), ...[0, 1, 2].map((k) => num(g[k], (v) => { g[k] = v; }, { width: '70px' })),
+          h('button', { class: 'btn small', tip: '원래 값으로', onclick: () => { g.set(g0); rebuildOpt(); } }, '↺')),
+        checkbox('접촉(충돌) 켜기', contactOn, (v) => { opt.disableflags = v ? opt.disableflags & ~16 : opt.disableflags | 16; }, '접촉 비활성화 플래그(mjDSBL_CONTACT) 토글 — 끄면 물체가 서로 통과합니다'),
+        h('div', { class: 'field-row', tip: '시뮬레이션 1스텝 시간. 작을수록 정확·안정하지만 느립니다' }, h('span', null, 'timestep (s)'), num(opt.timestep, (v) => { if (v > 0) opt.timestep = v; }, { step: 0.0005, min: 0.0001, width: '90px' })),
+        h('div', { class: 'field-row', tip: '수치 적분기. 강성이 큰 모델은 implicitfast/implicit, 정확도는 RK4' }, h('span', null, '적분기'),
+          select(INTEGRATORS.map((v, i) => ({ value: String(i), label: v })), String(opt.integrator), (v) => (opt.integrator = parseInt(v)))),
+        h('div', { class: 'field-row', tip: '제약 솔버 최대 반복 횟수' }, h('span', null, '솔버 반복'), num(opt.iterations, (v) => (opt.iterations = Math.max(1, Math.round(v))), { step: 1, min: 1, width: '90px' })),
+        h('div', { class: 'field-row', tip: '유체 밀도 (kg/m³). 공기 1.2, 물 1000. 0이면 비활성' }, h('span', null, '매질 밀도'), num(opt.density, (v) => (opt.density = v), { width: '90px' })),
+        h('div', { class: 'field-row', tip: '유체 점성 (Pa·s). 공기 1.8e-5, 물 0.0009' }, h('span', null, '매질 점성'), num(opt.viscosity, (v) => (opt.viscosity = v), { width: '90px' })),
+        h('div', { class: 'field-row', tip: '바람 속도 벡터 (m/s) — 밀도가 0보다 커야 효과가 있습니다' }, h('span', null, '바람'), ...[0, 1, 2].map((k) => num((opt.wind as Float64Array)[k], (v) => { (opt.wind as Float64Array)[k] = v; }, { width: '60px' }))),
+        h('p', { class: 'muted small' }, '변경 사항은 즉시 적용되며, 모델 XML은 바뀌지 않습니다. 모델을 다시 불러오면 원래 값으로 돌아갑니다.')));
+      return box;
+    };
+    const rebuildOpt = () => { tabCache.delete('opt'); if (activeTab === 'opt') showTab('opt'); };
+
+    // ---------- plot ----------
+    const buildPlot = () => {
+      const m = model!;
+      signals = [];
+      for (let j = 0; j < m.njnt; j++) {
+        const t = m.jnt_type[j];
+        if (t === 2 || t === 3) {
+          const qa = m.jnt_qposadr[j], da = m.jnt_dofadr[j];
+          signals.push({ label: `qpos · ${names.joint(j)}`, get: (d) => d.qpos[qa] });
+          signals.push({ label: `qvel · ${names.joint(j)}`, get: (d) => d.qvel[da] });
+        } else if (t === 0) {
+          const qa = m.jnt_qposadr[j];
+          signals.push({ label: `높이 z · ${names.joint(j)}`, get: (d) => d.qpos[qa + 2] });
+        }
+      }
+      for (let i = 0; i < m.nu; i++) {
+        signals.push({ label: `ctrl · ${names.actuator(i)}`, get: (d) => d.ctrl[i] });
+        signals.push({ label: `힘 · ${names.actuator(i)}`, get: (d) => d.actuator_force[i] });
+      }
+      for (let s = 0; s < m.nsensor; s++) {
+        const adr = m.sensor_adr[s], dim = m.sensor_dim[s];
+        for (let k = 0; k < dim; k++) signals.push({ label: `센서 · ${names.sensor(s)}${dim > 1 ? `[${k}]` : ''}`, get: (d) => d.sensordata[adr + k] });
+      }
+      signals.push({ label: '접촉 수', get: (d) => d.ncon });
+      chosen = new Set(signals.length ? [0] : []);
+      const list = h('div', { class: 'sig-list' });
+      const chartHost = h('div', { class: 'chart-host' });
+      chart = new LiveChart(chartHost);
+      const apply = () => chart.setSeries([...chosen].map((i) => signals[i].label));
+      signals.forEach((s, i) => list.appendChild(checkbox(s.label, chosen.has(i), (v) => {
+        if (v) { if (chosen.size >= 8) { toast('최대 8개 신호까지 표시합니다', 'warn'); return; } chosen.add(i); } else chosen.delete(i);
+        apply();
+      })));
+      apply();
+      return h('div', null, panel('실시간 그래프', 'playground', chartHost,
+        h('div', { class: 'row gap' }, h('button', { class: 'btn small', onclick: () => chart.clear() }, '지우기'), h('span', { class: 'muted small' }, '최근 약 600 프레임 표시')),
+        h('h5', null, '표시할 신호 (최대 8개)'), list));
+    };
+
+    // ---------- script ----------
+    const buildScript = () => {
+      const host = h('div', { class: 'script-ed' });
+      const ed = new CodeEditor(host, localStorage.getItem('pgScript') || SCRIPT_TEMPLATES.sine.code, 'js');
+      scriptErr = h('div', { class: 'script-err' });
+      const status = h('span', { class: 'badge' }, '꺼짐');
+      const run = () => {
+        try {
+          localStorage.setItem('pgScript', ed.value);
+          const f = new Function(`"use strict";\n${ed.value}\n;return typeof control === 'function' ? control : null;`)();
+          if (!f) throw new Error('control(model, data, t) 함수를 찾을 수 없습니다');
+          script = f;
+          scriptErr.textContent = '';
+          status.textContent = '실행 중'; status.classList.add('on');
+          if (!view.running) { view.running = true; syncTransport(); }
+          toast('컨트롤러 스크립트를 적용했습니다', 'ok', 1500);
+        } catch (e: any) { scriptErr.textContent = '오류: ' + e.message; script = null; status.textContent = '오류'; status.classList.remove('on'); }
+      };
+      const stop = () => { script = null; status.textContent = '꺼짐'; status.classList.remove('on'); };
+      stopScriptUI = (msg) => { stop(); scriptErr.textContent = msg; status.textContent = '오류'; };
+      ed.onSave = run;
+      const tpl = h('select', { class: 'input' }, h('option', { value: '' }, '예제 템플릿…'), ...Object.entries(SCRIPT_TEMPLATES).map(([k, v]) => h('option', { value: k }, v.label))) as HTMLSelectElement;
+      tpl.onchange = () => { if (tpl.value) { ed.value = SCRIPT_TEMPLATES[tpl.value].code; tpl.value = ''; } };
+      return h('div', null, panel('컨트롤러 스크립트', 'playground-script',
+        h('p', { class: 'small muted' }, h('code', null, 'function control(model, data, t)'), ' 가 매 물리 스텝마다 호출됩니다. data.ctrl[i]에 제어 입력을 쓰세요. Ctrl+S = 적용'),
+        h('div', { class: 'row gap' }, h('button', { class: 'btn primary small', onclick: run }, '▶ 적용'), h('button', { class: 'btn small', onclick: stop }, '■ 중지'), tpl, status),
+        host, scriptErr));
+    };
+    let stopScriptUI: (msg: string) => void = () => {};
+
+    // ---------- record ----------
+    const buildRec = () => {
+      recInfo = h('div', { class: 'muted small' }, '대기 중');
+      const btn = h('button', { class: 'btn primary small' }, '● 녹화 시작');
+      const m = model!;
+      const header = () => {
+        const cols = ['time'];
+        for (let i = 0; i < m.nq; i++) cols.push(`qpos${i}`);
+        for (let i = 0; i < m.nv; i++) cols.push(`qvel${i}`);
+        for (let i = 0; i < m.nu; i++) cols.push(`ctrl_${names.actuator(i)}`);
+        for (let i = 0; i < m.nsensordata; i++) cols.push(`sensor${i}`);
+        return cols;
+      };
+      btn.onclick = () => {
+        if (recording) { recording = null; btn.textContent = '● 녹화 시작'; btn.classList.add('primary'); recInfo.textContent = '녹화를 멈췄습니다'; }
+        else { recording = []; recCount = 0; btn.textContent = '■ 녹화 중지'; btn.classList.remove('primary'); if (!view.running) { view.running = true; syncTransport(); } }
+      };
+      let lastRec: number[][] = [];
+      const save = () => {
+        const rows = recording ?? lastRec;
+        if (!rows.length) { toast('녹화된 데이터가 없습니다', 'warn'); return; }
+        const csv = [header().join(','), ...rows.map((r) => r.join(','))].join('\n');
+        download(`${workspace.name}_sim.csv`, csv, 'text/csv');
+      };
+      view.afterStep.add(() => { if (recording) lastRec = recording; });
+      return h('div', null, panel('데이터 기록 (CSV)', 'playground',
+        h('p', { class: 'small' }, '시간, qpos, qvel, ctrl, 센서 값을 CSV로 기록합니다. 엑셀·Python(pandas)에서 분석할 수 있습니다.'),
+        h('div', { class: 'field-row' }, h('span', null, '기록 간격(스텝)'), num(recEvery, (v) => (recEvery = Math.max(1, Math.round(v))), { step: 1, min: 1, width: '80px' })),
+        h('div', { class: 'row gap' }, btn, h('button', { class: 'btn small', onclick: save }, '⬇ CSV 다운로드')), recInfo));
+    };
+
+    // ---------- step hooks ----------
+    view.beforeStep.add((m, d) => {
+      if (!script) return;
+      try { script(m, d, d.time); } catch (e: any) { script = null; stopScriptUI('실행 오류: ' + e.message); toast('스크립트 오류로 중지했습니다: ' + e.message, 'error'); }
+    });
+    view.afterStep.add((m, d) => {
+      if (!recording) return;
+      if (recCount++ % recEvery) return;
+      const row = [d.time, ...d.qpos, ...d.qvel, ...d.ctrl, ...d.sensordata];
+      recording.push(row);
+      if (recording.length > 200000) { recording = null; toast('기록 한도(20만 행)에 도달해 중지했습니다', 'warn'); }
+    });
+    let frameN = 0;
+    view.onFrame.add(() => {
+      const d = view.data;
+      if (!d) return;
+      frameN++;
+      if (activeTab === 'plot' && chart && chosen.size) {
+        if (view.running || frameN % 10 === 0) chart.push(d.time, [...chosen].map((i) => signals[i].get(d)));
+        chart.draw();
+      }
+      if (activeTab === 'state' && frameN % 4 === 0) for (const s of stateEls) s.el.textContent = s.get(d);
+      if (activeTab === 'ctrl' && script && frameN % 3 === 0) syncCtrl();
+      if (activeTab === 'rec' && recInfo && recording && frameN % 15 === 0) recInfo.textContent = `녹화 중… ${recording.length}행`;
+    });
+
+    const load = (keepCam = false) => {
+      clear(msg);
+      tabCache.clear();
+      const r = compileWorkspace();
+      if (r.error) { msg.appendChild(errorBanner(r.error)); view.setModel(null); model = null; clear(tabsBody); return; }
+      const wasRunning = view.running;
+      view.setModel(r.model, keepCam);
+      model = view.model;
+      names = new Names(model);
+      view.running = wasRunning;
+      syncTransport();
+      showTab(activeTab);
+    };
+    load();
+
+    const off = workspace.on((reason) => { if (reason !== 'rename') load(reason === 'edit'); });
+    const key = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'Space') { e.preventDefault(); playBtn.click(); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); view.running = false; syncTransport(); view.stepOnce(); }
+      else if (e.key === 'Backspace') { e.preventDefault(); doReset(); }
+      else if (e.key === 'f' || e.key === 'F') view.fit();
+    };
+    window.addEventListener('keydown', key);
+    return () => { off(); view.dispose(); window.removeEventListener('keydown', key); setThumbProvider(null); };
+  },
+};

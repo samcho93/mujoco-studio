@@ -1,0 +1,160 @@
+// Lightweight code editor: textarea over a highlighted <pre>, with line numbers.
+import { h } from './dom';
+import { highlightXML } from './markdown';
+import { escapeHtml } from './dom';
+
+export class CodeEditor {
+  readonly el: HTMLElement;
+  readonly ta: HTMLTextAreaElement;
+  private pre: HTMLElement;
+  private gutter: HTMLElement;
+  private errLine = -1;
+  onChange?: (v: string) => void;
+  onSave?: () => void;
+  onCursor?: () => void;
+  lang: 'xml' | 'js' | 'text' = 'xml';
+
+  constructor(parent: HTMLElement, value = '', lang: 'xml' | 'js' | 'text' = 'xml') {
+    this.lang = lang;
+    this.gutter = h('div', { class: 'ce-gutter' });
+    this.pre = h('pre', { class: 'ce-pre', 'aria-hidden': 'true' });
+    this.ta = h('textarea', { class: 'ce-ta', spellcheck: false, autocapitalize: 'off', autocomplete: 'off', wrap: 'off' }) as HTMLTextAreaElement;
+    this.ta.value = value;
+    const scroller = h('div', { class: 'ce-scroll' }, this.pre, this.ta);
+    this.el = h('div', { class: 'code-editor' }, this.gutter, scroller);
+    parent.appendChild(this.el);
+    this.ta.addEventListener('input', () => { this.render(); this.onChange?.(this.ta.value); });
+    this.ta.addEventListener('scroll', () => this.sync());
+    this.ta.addEventListener('keydown', (e) => this.key(e));
+    this.ta.addEventListener('keyup', () => this.onCursor?.());
+    this.ta.addEventListener('click', () => this.onCursor?.());
+    this.render();
+  }
+
+  get value() { return this.ta.value; }
+  set value(v: string) { if (v !== this.ta.value) { this.ta.value = v; this.render(); } }
+
+  setError(line: number) { this.errLine = line; this.renderGutter(); }
+
+  private key(e: KeyboardEvent) {
+    const ta = this.ta;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); this.onSave?.(); return; }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const s = ta.selectionStart, en = ta.selectionEnd, v = ta.value;
+      if (s === en && !e.shiftKey) { this.insert('  '); return; }
+      const ls = v.lastIndexOf('\n', s - 1) + 1;
+      const block = v.slice(ls, en);
+      const nb = e.shiftKey ? block.replace(/^ {1,2}/gm, '') : block.replace(/^/gm, '  ');
+      ta.setRangeText(nb, ls, en, 'select');
+      this.render(); this.onChange?.(ta.value);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const s = ta.selectionStart, v = ta.value;
+      const ls = v.lastIndexOf('\n', s - 1) + 1;
+      const indent = /^\s*/.exec(v.slice(ls, s))![0];
+      const prev = v.slice(ls, s).trim();
+      const extra = /<[\w-]+[^/>]*>$/.test(prev) && !/<\//.test(prev) ? '  ' : '';
+      this.insert('\n' + indent + extra);
+    }
+  }
+
+  insert(text: string) {
+    const ta = this.ta;
+    ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end');
+    this.render();
+    this.onChange?.(ta.value);
+    ta.focus();
+  }
+
+  /** Insert a multi-line snippet at the cursor with the current line's indentation. */
+  insertSnippet(snippet: string) {
+    const ta = this.ta, v = ta.value, s = ta.selectionStart;
+    const ls = v.lastIndexOf('\n', s - 1) + 1;
+    const indent = /^\s*/.exec(v.slice(ls))![0];
+    const atLineStart = v.slice(ls, s).trim() === '';
+    const lines = snippet.split('\n');
+    const text = (atLineStart ? '' : '\n' + indent) + lines.map((l, i) => (i === 0 ? (atLineStart ? '' : '') + l : indent + l)).join('\n');
+    if (atLineStart) ta.setRangeText(text, s, ta.selectionEnd, 'end');
+    else ta.setRangeText(text, s, ta.selectionEnd, 'end');
+    this.render();
+    this.onChange?.(ta.value);
+    ta.focus();
+  }
+
+  gotoLine(line: number) {
+    const lines = this.ta.value.split('\n');
+    let pos = 0;
+    for (let i = 0; i < Math.min(line - 1, lines.length); i++) pos += lines[i].length + 1;
+    this.ta.focus();
+    this.ta.setSelectionRange(pos, pos + (lines[line - 1]?.length ?? 0));
+    const lh = 19;
+    this.ta.scrollTop = Math.max(0, (line - 5) * lh);
+    this.sync();
+  }
+
+  /** Returns the tag name (and its parent tag) at the cursor. */
+  tagAtCursor(): { tag: string; parent?: string } | null {
+    const v = this.ta.value, s = this.ta.selectionStart;
+    const open = v.lastIndexOf('<', s);
+    if (open < 0) return null;
+    const m = /^<\/?([\w:-]+)/.exec(v.slice(open, open + 60));
+    if (!m) return null;
+    // find parent: walk back through tags
+    const stack: string[] = [];
+    const re = /<(\/?)([\w:-]+)[^>]*?(\/?)>/g;
+    const before = v.slice(0, open);
+    let mm: RegExpExecArray | null;
+    while ((mm = re.exec(before))) {
+      if (mm[1]) stack.pop();
+      else if (!mm[3] && !mm[0].startsWith('<?') && !mm[0].startsWith('<!')) stack.push(mm[2]);
+    }
+    return { tag: m[1], parent: stack[stack.length - 1] };
+  }
+
+  private render() {
+    const v = this.ta.value;
+    this.pre.innerHTML = (this.lang === 'xml' ? highlightXML(v) : escapeHtml(v)) + '\n';
+    this.renderGutter();
+    this.sync();
+  }
+  private renderGutter() {
+    const n = this.ta.value.split('\n').length;
+    let s = '';
+    for (let i = 1; i <= n; i++) s += i === this.errLine ? `<div class="err">${i}</div>` : `<div>${i}</div>`;
+    this.gutter.innerHTML = s;
+  }
+  private sync() {
+    this.pre.style.transform = `translate(${-this.ta.scrollLeft}px, ${-this.ta.scrollTop}px)`;
+    this.gutter.style.transform = `translateY(${-this.ta.scrollTop}px)`;
+  }
+}
+
+/** Pretty-print XML (keeps comments). */
+export function formatXML(xml: string): string {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  if (doc.querySelector('parsererror')) throw new Error('XML 구문 오류가 있어 포맷할 수 없습니다');
+  const out: string[] = [];
+  const decl = /^\s*<\?xml[^>]*\?>/.exec(xml)?.[0];
+  if (decl) out.push(decl.trim());
+  const walk = (n: Node, depth: number) => {
+    const ind = '  '.repeat(depth);
+    if (n.nodeType === 8) { out.push(`${ind}<!--${n.nodeValue}-->`); return; }
+    if (n.nodeType === 3) { const t = n.nodeValue!.trim(); if (t) out.push(ind + escapeHtml(t)); return; }
+    if (n.nodeType !== 1) return;
+    const el = n as Element;
+    const attrs = Array.from(el.attributes).map((a) => ` ${a.name}="${a.value.replace(/"/g, '&quot;')}"`).join('');
+    const kids = Array.from(el.childNodes).filter((c) => c.nodeType === 1 || c.nodeType === 8 || (c.nodeType === 3 && c.nodeValue!.trim()));
+    if (!kids.length) out.push(`${ind}<${el.tagName}${attrs}/>`);
+    else if (kids.length === 1 && kids[0].nodeType === 3) out.push(`${ind}<${el.tagName}${attrs}>${escapeHtml(kids[0].nodeValue!.trim())}</${el.tagName}>`);
+    else {
+      out.push(`${ind}<${el.tagName}${attrs}>`);
+      for (const k of kids) walk(k, depth + 1);
+      out.push(`${ind}</${el.tagName}>`);
+    }
+  };
+  for (const c of Array.from(doc.childNodes)) walk(c, 0);
+  return out.join('\n') + '\n';
+}

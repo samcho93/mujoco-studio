@@ -1,0 +1,472 @@
+// Builds three.js objects from a compiled MjModel and updates them from MjData.
+import * as THREE from 'three';
+import { Viewport, disposeObject } from './viewport';
+import { GEOM, mj, MjModel, MjData } from './mujoco';
+
+export interface ViewOptions {
+  shadows: boolean;
+  wireframe: boolean;
+  transparent: boolean;
+  frames: boolean;
+  com: boolean;
+  jointAxes: boolean;
+  contacts: boolean;
+  sites: boolean;
+  groups: boolean[];
+}
+
+export const defaultViewOptions = (): ViewOptions => ({
+  shadows: true, wireframe: false, transparent: false, frames: false, com: false, jointAxes: false,
+  contacts: false, sites: false, groups: [true, true, true, false, false, false],
+});
+
+const _m4 = new THREE.Matrix4();
+
+function setPose(obj: THREE.Object3D, pos: ArrayLike<number>, pi: number, mat: ArrayLike<number>, mi: number) {
+  // MuJoCo matrices are row-major 3x3
+  _m4.set(
+    mat[mi], mat[mi + 1], mat[mi + 2], pos[pi],
+    mat[mi + 3], mat[mi + 4], mat[mi + 5], pos[pi + 1],
+    mat[mi + 6], mat[mi + 7], mat[mi + 8], pos[pi + 2],
+    0, 0, 0, 1,
+  );
+  obj.matrix.copy(_m4);
+  obj.matrixWorldNeedsUpdate = true;
+}
+
+export class MjScene {
+  readonly group = new THREE.Group();
+  geoms: (THREE.Object3D | null)[] = [];
+  private geomGroup: number[] = [];
+  private sites: THREE.Object3D[] = [];
+  private siteGroup: number[] = [];
+  private frames: THREE.AxesHelper[] = [];
+  private coms: THREE.Mesh[] = [];
+  private jointArrows: THREE.ArrowHelper[] = [];
+  private contactPts: THREE.InstancedMesh | null = null;
+  private contactLines: THREE.LineSegments | null = null;
+  private perturbLine: THREE.Line;
+  private textures: THREE.Texture[] = [];
+  private selectedBody = -1;
+  opts: ViewOptions;
+  model: MjModel;
+  extent = 1;
+  maxContacts = 200;
+
+  constructor(readonly vp: Viewport, model: MjModel, opts: ViewOptions = defaultViewOptions()) {
+    this.model = model;
+    this.opts = opts;
+    this.extent = Math.max(0.05, model.stat.extent || 1);
+    this.build();
+    const lg = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+    this.perturbLine = new THREE.Line(lg, new THREE.LineBasicMaterial({ color: 0xffcc33, depthTest: false }));
+    this.perturbLine.renderOrder = 999;
+    this.perturbLine.visible = false;
+    this.group.add(this.perturbLine);
+    vp.root.add(this.group);
+    this.applyOptions();
+  }
+
+  // ---------- building ----------
+  private texCache = new Map<number, THREE.Texture | null>();
+  private texture(texid: number): THREE.Texture | null {
+    if (this.texCache.has(texid)) return this.texCache.get(texid)!;
+    const m = this.model;
+    let tex: THREE.Texture | null = null;
+    try {
+      if (m.tex_type[texid] === 0) {
+        const w = m.tex_width[texid], h = m.tex_height[texid], nc = m.tex_nchannel[texid];
+        const adr = m.tex_adr[texid];
+        const src: Uint8Array = m.tex_data;
+        const rgba = new Uint8Array(w * h * 4);
+        for (let i = 0; i < w * h; i++) {
+          rgba[i * 4] = src[adr + i * nc];
+          rgba[i * 4 + 1] = src[adr + i * nc + (nc > 1 ? 1 : 0)];
+          rgba[i * 4 + 2] = src[adr + i * nc + (nc > 2 ? 2 : 0)];
+          rgba[i * 4 + 3] = nc === 4 ? src[adr + i * nc + 3] : 255;
+        }
+        const t = new THREE.DataTexture(rgba, w, h, THREE.RGBAFormat);
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.magFilter = THREE.LinearFilter;
+        t.minFilter = THREE.LinearMipmapLinearFilter;
+        t.generateMipmaps = true;
+        t.anisotropy = 8;
+        t.flipY = false;
+        t.needsUpdate = true;
+        tex = t;
+        this.textures.push(t);
+      }
+    } catch { tex = null; }
+    this.texCache.set(texid, tex);
+    return tex;
+  }
+
+  private material(g: number): THREE.MeshStandardMaterial {
+    const m = this.model;
+    const matid = m.geom_matid[g];
+    let rgba: number[];
+    let tex: THREE.Texture | null = null;
+    let repeat = [1, 1];
+    let uniform = false;
+    let rough = 0.65, metal = 0.0;
+    if (matid >= 0) {
+      const r = m.mat_rgba;
+      rgba = [r[matid * 4], r[matid * 4 + 1], r[matid * 4 + 2], r[matid * 4 + 3]];
+      const texids = m.mat_texid;
+      const nrole = texids.length / Math.max(1, m.nmat);
+      const tid = nrole >= 2 ? (texids[matid * nrole + 1] >= 0 ? texids[matid * nrole + 1] : texids[matid * nrole + 8] ?? -1) : texids[matid];
+      if (tid >= 0) tex = this.texture(tid);
+      repeat = [m.mat_texrepeat[matid * 2], m.mat_texrepeat[matid * 2 + 1]];
+      uniform = !!m.mat_texuniform[matid];
+      const spec = m.mat_specular?.[matid] ?? 0.5;
+      const shin = m.mat_shininess?.[matid] ?? 0.5;
+      rough = Math.max(0.15, 1 - shin * 0.8 - spec * 0.1);
+      metal = Math.min(0.8, (m.mat_reflectance?.[matid] ?? 0) * 1.2);
+    } else {
+      const r = m.geom_rgba;
+      rgba = [r[g * 4], r[g * 4 + 1], r[g * 4 + 2], r[g * 4 + 3]];
+    }
+    const mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color().setRGB(rgba[0], rgba[1], rgba[2], THREE.SRGBColorSpace),
+      roughness: rough, metalness: metal,
+      transparent: rgba[3] < 0.999, opacity: rgba[3],
+      side: THREE.FrontSide,
+    });
+    if (tex) {
+      const t = tex.clone();
+      t.needsUpdate = true;
+      this.textures.push(t);
+      const type = m.geom_type[g];
+      if (type === GEOM.PLANE) {
+        const sx = m.geom_size[g * 3] || this.extent * 5, sy = m.geom_size[g * 3 + 1] || this.extent * 5;
+        if (uniform) t.repeat.set(repeat[0] * sx * 2, repeat[1] * sy * 2);
+        else t.repeat.set(repeat[0], repeat[1]);
+      } else t.repeat.set(repeat[0], repeat[1]);
+      mat.map = t;
+      if (m.geom_type[g] !== GEOM.PLANE) mat.color.set(0xffffff).multiply(new THREE.Color().setRGB(rgba[0], rgba[1], rgba[2]));
+    }
+    (mat as any).userData.baseOpacity = rgba[3];
+    return mat;
+  }
+
+  private meshGeometry(meshId: number): THREE.BufferGeometry {
+    const m = this.model;
+    const vadr = m.mesh_vertadr[meshId];
+    const fadr = m.mesh_faceadr[meshId], fnum = m.mesh_facenum[meshId];
+    const nadr = m.mesh_normaladr?.[meshId] ?? -1;
+    const vert: Float32Array = m.mesh_vert, face: Int32Array = m.mesh_face;
+    const fn: Int32Array | undefined = m.mesh_facenormal;
+    const normal: Float32Array | undefined = m.mesh_normal;
+    const tcadr = m.mesh_texcoordadr?.[meshId] ?? -1;
+    const ftc: Int32Array | undefined = m.mesh_facetexcoord;
+    const tc: Float32Array | undefined = m.mesh_texcoord;
+    const pos = new Float32Array(fnum * 9);
+    const nrm = new Float32Array(fnum * 9);
+    const uv = tcadr >= 0 && ftc && tc ? new Float32Array(fnum * 6) : null;
+    let useNormals = nadr >= 0 && fn && normal && normal.length > 0;
+    for (let f = 0; f < fnum; f++) {
+      for (let k = 0; k < 3; k++) {
+        const vi = vadr + face[(fadr + f) * 3 + k];
+        pos[f * 9 + k * 3] = vert[vi * 3];
+        pos[f * 9 + k * 3 + 1] = vert[vi * 3 + 1];
+        pos[f * 9 + k * 3 + 2] = vert[vi * 3 + 2];
+        if (useNormals) {
+          const ni = nadr + fn![(fadr + f) * 3 + k];
+          nrm[f * 9 + k * 3] = normal![ni * 3];
+          nrm[f * 9 + k * 3 + 1] = normal![ni * 3 + 1];
+          nrm[f * 9 + k * 3 + 2] = normal![ni * 3 + 2];
+        }
+        if (uv) {
+          const ti = tcadr + ftc![(fadr + f) * 3 + k];
+          uv[f * 6 + k * 2] = tc![ti * 2];
+          uv[f * 6 + k * 2 + 1] = tc![ti * 2 + 1];
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    if (useNormals) geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    else geo.computeVertexNormals();
+    if (uv) geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    return geo;
+  }
+
+  private hfieldGeometry(hid: number): THREE.BufferGeometry {
+    const m = this.model;
+    const nrow = m.hfield_nrow[hid], ncol = m.hfield_ncol[hid], adr = m.hfield_adr[hid];
+    const sx = m.hfield_size[hid * 4], sy = m.hfield_size[hid * 4 + 1], sz = m.hfield_size[hid * 4 + 2];
+    const data: Float32Array = m.hfield_data;
+    const pos = new Float32Array(nrow * ncol * 3);
+    for (let r = 0; r < nrow; r++)
+      for (let c = 0; c < ncol; c++) {
+        const i = r * ncol + c;
+        pos[i * 3] = (c / (ncol - 1)) * 2 * sx - sx;
+        pos[i * 3 + 1] = (r / (nrow - 1)) * 2 * sy - sy;
+        pos[i * 3 + 2] = data[adr + i] * sz;
+      }
+    const idx: number[] = [];
+    for (let r = 0; r < nrow - 1; r++)
+      for (let c = 0; c < ncol - 1; c++) {
+        const a = r * ncol + c, b = a + 1, d = a + ncol, e = d + 1;
+        idx.push(a, b, e, a, e, d);
+      }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  private primitive(type: number, size: ArrayLike<number>, o: number): THREE.BufferGeometry | null {
+    const s0 = size[o], s1 = size[o + 1], s2 = size[o + 2];
+    switch (type) {
+      case GEOM.PLANE: {
+        const w = s0 > 0 ? s0 * 2 : this.extent * 10, h = s1 > 0 ? s1 * 2 : this.extent * 10;
+        return new THREE.PlaneGeometry(w, h);
+      }
+      case GEOM.SPHERE: return new THREE.SphereGeometry(s0, 32, 20);
+      case GEOM.ELLIPSOID: return new THREE.SphereGeometry(1, 32, 20).scale(s0, s1, s2);
+      case GEOM.CAPSULE: return new THREE.CapsuleGeometry(s0, s1 * 2, 10, 28).rotateX(Math.PI / 2);
+      case GEOM.CYLINDER: return new THREE.CylinderGeometry(s0, s0, s1 * 2, 36).rotateX(Math.PI / 2);
+      case GEOM.BOX: return new THREE.BoxGeometry(s0 * 2, s1 * 2, s2 * 2);
+    }
+    return null;
+  }
+
+  private build() {
+    const m = this.model;
+    const ngeom = m.ngeom;
+    for (let g = 0; g < ngeom; g++) {
+      const type = m.geom_type[g];
+      let geo: THREE.BufferGeometry | null = null;
+      if (type === GEOM.MESH && m.geom_dataid[g] >= 0) geo = this.meshGeometry(m.geom_dataid[g]);
+      else if (type === GEOM.HFIELD && m.geom_dataid[g] >= 0) geo = this.hfieldGeometry(m.geom_dataid[g]);
+      else geo = this.primitive(type, m.geom_size, g * 3);
+      if (!geo) { this.geoms.push(null); this.geomGroup.push(m.geom_group[g]); continue; }
+      const mat = this.material(g);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.matrixAutoUpdate = false;
+      const isPlane = type === GEOM.PLANE || type === GEOM.HFIELD;
+      mesh.castShadow = !isPlane && mat.opacity > 0.5;
+      mesh.receiveShadow = true;
+      mesh.userData = { geomId: g, bodyId: m.geom_bodyid[g], isPlane };
+      this.geoms.push(mesh);
+      this.geomGroup.push(m.geom_group[g]);
+      this.group.add(mesh);
+    }
+    // sites
+    for (let s = 0; s < m.nsite; s++) {
+      const geo = this.primitive(m.site_type[s], m.site_size, s * 3) ?? new THREE.SphereGeometry(m.site_size[s * 3] || 0.01, 12, 8);
+      const r = m.site_rgba;
+      const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(r[s * 4], r[s * 4 + 1], r[s * 4 + 2]), transparent: true, opacity: Math.min(0.6, r[s * 4 + 3]), depthWrite: false });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.matrixAutoUpdate = false;
+      mesh.userData = { siteId: s, bodyId: m.site_bodyid[s] };
+      this.sites.push(mesh);
+      this.siteGroup.push(m.site_group[s]);
+      this.group.add(mesh);
+    }
+    // body frames & COM markers
+    const fs = this.extent * 0.08;
+    const comGeo = new THREE.SphereGeometry(this.extent * 0.012, 12, 8);
+    const comMat = new THREE.MeshBasicMaterial({ color: 0xff4d6d, depthTest: false });
+    for (let b = 1; b < m.nbody; b++) {
+      const ax = new THREE.AxesHelper(fs);
+      ax.matrixAutoUpdate = false;
+      (ax.material as THREE.Material).depthTest = false;
+      ax.renderOrder = 10;
+      this.frames.push(ax);
+      this.group.add(ax);
+      const c = new THREE.Mesh(comGeo, comMat);
+      c.renderOrder = 11;
+      this.coms.push(c);
+      this.group.add(c);
+    }
+    for (let j = 0; j < m.njnt; j++) {
+      const a = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(), this.extent * 0.15, 0x33d17a, this.extent * 0.03, this.extent * 0.015);
+      (a.line.material as THREE.Material).depthTest = false;
+      (a.cone.material as THREE.Material).depthTest = false;
+      a.renderOrder = 12;
+      this.jointArrows.push(a);
+      this.group.add(a);
+    }
+    const cg = new THREE.SphereGeometry(this.extent * 0.01, 8, 6);
+    this.contactPts = new THREE.InstancedMesh(cg, new THREE.MeshBasicMaterial({ color: 0xffa600, depthTest: false }), this.maxContacts);
+    this.contactPts.renderOrder = 13;
+    this.contactPts.count = 0;
+    this.group.add(this.contactPts);
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.maxContacts * 6), 3));
+    this.contactLines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xff6b00, depthTest: false }));
+    this.contactLines.renderOrder = 13;
+    this.contactLines.frustumCulled = false;
+    this.group.add(this.contactLines);
+  }
+
+  applyOptions() {
+    const o = this.opts;
+    this.vp.renderer.shadowMap.enabled = o.shadows;
+    this.vp.sun.castShadow = o.shadows;
+    this.geoms.forEach((g, i) => {
+      if (!g) return;
+      const grp = this.geomGroup[i];
+      g.visible = grp >= 0 && grp < 6 ? o.groups[grp] : true;
+      const mat = (g as THREE.Mesh).material as THREE.MeshStandardMaterial;
+      mat.wireframe = o.wireframe;
+      const base = (mat as any).userData.baseOpacity ?? 1;
+      const op = o.transparent && !g.userData.isPlane ? Math.min(base, 0.35) : base;
+      mat.opacity = op;
+      mat.transparent = op < 0.999;
+      mat.depthWrite = op >= 0.999;
+      mat.needsUpdate = true;
+    });
+    this.sites.forEach((s, i) => {
+      const grp = this.siteGroup[i];
+      s.visible = o.sites && (grp >= 0 && grp < 6 ? o.groups[grp] || grp <= 1 : true);
+    });
+    this.frames.forEach((f) => (f.visible = o.frames));
+    this.coms.forEach((c) => (c.visible = o.com));
+    this.jointArrows.forEach((a) => (a.visible = o.jointAxes));
+    if (this.contactPts) this.contactPts.visible = o.contacts;
+    if (this.contactLines) this.contactLines.visible = o.contacts;
+  }
+
+  /** Scene bounds from current geom poses (ignores infinite planes). */
+  computeBounds(): THREE.Box3 {
+    const box = new THREE.Box3();
+    this.group.updateMatrixWorld(true);
+    for (const g of this.geoms) {
+      if (!g || !g.visible) continue;
+      if (g.userData.isPlane) continue;
+      box.expandByObject(g);
+    }
+    if (box.isEmpty()) {
+      const c = this.model.stat.center;
+      const e = this.extent;
+      box.setFromCenterAndSize(new THREE.Vector3(c[0], c[1], c[2]), new THREE.Vector3(e, e, e));
+    }
+    return box;
+  }
+
+  private _p = new THREE.Vector3();
+  private _d = new THREE.Vector3();
+  private _q = new THREE.Quaternion();
+  private _y = new THREE.Vector3(0, 1, 0);
+  private _mtx = new THREE.Matrix4();
+
+  update(d: MjData) {
+    const m = this.model;
+    const gx = d.geom_xpos, gm = d.geom_xmat;
+    for (let g = 0; g < this.geoms.length; g++) {
+      const o = this.geoms[g];
+      if (o) setPose(o, gx, g * 3, gm, g * 9);
+    }
+    if (this.opts.sites) {
+      const sx = d.site_xpos, sm = d.site_xmat;
+      for (let s = 0; s < this.sites.length; s++) setPose(this.sites[s], sx, s * 3, sm, s * 9);
+    }
+    if (this.opts.frames) {
+      const xp = d.xpos, xm = d.xmat;
+      for (let b = 1; b < m.nbody; b++) setPose(this.frames[b - 1], xp, b * 3, xm, b * 9);
+    }
+    if (this.opts.com) {
+      const xi = d.xipos;
+      for (let b = 1; b < m.nbody; b++) this.coms[b - 1].position.set(xi[b * 3], xi[b * 3 + 1], xi[b * 3 + 2]);
+    }
+    if (this.opts.jointAxes) {
+      const xa = d.xanchor, xx = d.xaxis;
+      for (let j = 0; j < this.jointArrows.length; j++) {
+        const a = this.jointArrows[j];
+        const t = m.jnt_type[j];
+        a.visible = t === 2 || t === 3;
+        a.position.set(xa[j * 3], xa[j * 3 + 1], xa[j * 3 + 2]);
+        a.setDirection(this._d.set(xx[j * 3], xx[j * 3 + 1], xx[j * 3 + 2]).normalize());
+        a.setColor(t === 2 ? 0x4f8cff : 0x33d17a);
+      }
+    }
+    if (this.opts.contacts) this.updateContacts(d);
+    this.highlight();
+  }
+
+  private updateContacts(d: MjData) {
+    const n = Math.min(d.ncon, this.maxContacts);
+    const pts = this.contactPts!, lines = this.contactLines!;
+    const lp = lines.geometry.getAttribute('position') as THREE.BufferAttribute;
+    if (n === 0) { pts.count = 0; lines.geometry.setDrawRange(0, 0); return; }
+    const M = mj();
+    let vec: any = null;
+    let buf: any = null;
+    try {
+      vec = d.contact;
+      buf = new M.DoubleBuffer(6);
+      const scale = this.extent * 0.4 / Math.max(1e-6, this.model.stat.meanmass * 9.81 || 1);
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        const c = vec.get(i);
+        if (!c) continue;
+        const p = c.pos, f = c.frame;
+        this._mtx.makeTranslation(p[0], p[1], p[2]);
+        pts.setMatrixAt(k, this._mtx);
+        let fn = 0;
+        try { M.mj_contactForce(this.model, d, i, buf); fn = buf.GetView()[0]; } catch { fn = 0; }
+        const L = Math.min(this.extent * 0.6, Math.abs(fn) * scale);
+        lp.setXYZ(k * 2, p[0], p[1], p[2]);
+        lp.setXYZ(k * 2 + 1, p[0] + f[0] * L, p[1] + f[1] * L, p[2] + f[2] * L);
+        c.delete?.();
+        k++;
+      }
+      pts.count = k;
+      pts.instanceMatrix.needsUpdate = true;
+      lp.needsUpdate = true;
+      lines.geometry.setDrawRange(0, k * 2);
+    } catch (e) {
+      pts.count = 0;
+    } finally {
+      vec?.delete?.();
+      buf?.delete?.();
+    }
+  }
+
+  // ---------- selection ----------
+  select(bodyId: number) {
+    this.selectedBody = bodyId;
+  }
+  get selected() { return this.selectedBody; }
+  private lastHl = -2;
+  private highlight() {
+    if (this.lastHl === this.selectedBody) return;
+    this.lastHl = this.selectedBody;
+    for (const g of this.geoms) {
+      if (!g) continue;
+      const mat = (g as THREE.Mesh).material as THREE.MeshStandardMaterial;
+      const on = g.userData.bodyId === this.selectedBody && this.selectedBody > 0;
+      mat.emissive.set(on ? 0x2c5cff : 0x000000);
+      mat.emissiveIntensity = on ? 0.55 : 0;
+    }
+  }
+
+  pick(ev: { clientX: number; clientY: number }) {
+    const objs = this.geoms.filter((g): g is THREE.Object3D => !!g && g.visible);
+    const hits = this.vp.raycast(ev, objs);
+    if (!hits.length) return null;
+    const h = hits[0];
+    return { geomId: h.object.userData.geomId as number, bodyId: h.object.userData.bodyId as number, point: h.point.clone(), isPlane: !!h.object.userData.isPlane };
+  }
+
+  showPerturb(from: THREE.Vector3 | null, to?: THREE.Vector3) {
+    if (!from || !to) { this.perturbLine.visible = false; return; }
+    const a = this.perturbLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+    a.setXYZ(0, from.x, from.y, from.z);
+    a.setXYZ(1, to.x, to.y, to.z);
+    a.needsUpdate = true;
+    this.perturbLine.geometry.computeBoundingSphere();
+    this.perturbLine.visible = true;
+  }
+
+  dispose() {
+    this.vp.root.remove(this.group);
+    disposeObject(this.group);
+    for (const t of this.textures) t.dispose();
+  }
+}

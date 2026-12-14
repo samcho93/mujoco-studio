@@ -1,0 +1,1245 @@
+// MJCF 요소 레퍼런스 데이터 (MuJoCo 3.x XML reference 기준, 한국어 설명)
+// MJCF 에디터의 "요소 레퍼런스" 패널 및 자동완성에 사용된다.
+
+export interface MjcfAttr {
+  name: string;
+  type: string;
+  default?: string;
+  desc: string;
+  values?: string[];
+}
+
+export interface MjcfElement {
+  name: string; // 태그 이름, 예: 'geom'
+  parents: string[]; // 허용되는 부모 태그
+  desc: string; // 한국어 설명 (1–3문장)
+  attrs: MjcfAttr[];
+  snippet?: string;
+  docUrl?: string;
+}
+
+const DOC = 'https://mujoco.readthedocs.io/en/stable/XMLreference.html#';
+
+// ---------------------------------------------------------------------------
+// 공통 속성 헬퍼
+// ---------------------------------------------------------------------------
+
+const BOOL = ['false', 'true'];
+const AUTOBOOL = ['false', 'true', 'auto'];
+const BODY_PARENTS = ['body', 'worldbody', 'frame', 'replicate'];
+
+function a(name: string, type: string, desc: string, def?: string, values?: string[]): MjcfAttr {
+  const r: MjcfAttr = { name, type, desc };
+  if (def !== undefined) r.default = def;
+  if (values) r.values = values;
+  return r;
+}
+
+const nameAttr = (what: string): MjcfAttr => a('name', 'string', `${what}의 이름. 다른 요소에서 참조할 때 사용한다.`);
+const classAttr: MjcfAttr = a('class', 'string', '속성 기본값을 가져올 default 클래스 이름. 지정하지 않으면 상위 요소의 childclass 또는 main 클래스를 사용한다.');
+const groupAttr: MjcfAttr = a('group', 'int', '시각화 그룹 번호(0–5). 뷰어에서 그룹 단위로 표시/숨김을 전환할 수 있다.', '0');
+const userAttr: MjcfAttr = a('user', 'real(nuser)', '사용자 정의 데이터 배열. 크기는 size 요소의 nuser_* 로 정해진다.');
+const rgbaAttr = (def: string): MjcfAttr => a('rgba', 'real(4)', '색상(R G B A, 0–1 범위).', def);
+const materialAttr: MjcfAttr = a('material', 'string', '적용할 material 에셋 이름.');
+
+// 위치/방향 (frame orientation) 속성
+const poseAttrs = (posDef = '0 0 0'): MjcfAttr[] => [
+  a('pos', 'real(3)', '부모 프레임 기준 위치.', posDef),
+  a('quat', 'real(4)', '부모 프레임 기준 방향 쿼터니언 (w x y z).', '1 0 0 0'),
+  a('axisangle', 'real(4)', '방향을 회전축(x y z)과 각도로 지정. 각도 단위는 compiler angle을 따른다.'),
+  a('xyaxes', 'real(6)', '방향을 X축과 Y축 벡터로 지정 (Z축은 외적으로 계산).'),
+  a('zaxis', 'real(3)', '방향을 Z축 벡터로 지정 (최소 회전).'),
+  a('euler', 'real(3)', '방향을 오일러 각으로 지정. 회전 순서는 compiler eulerseq를 따른다.'),
+];
+
+const SOLREF_DEF = '0.02 1';
+const SOLIMP_DEF = '0.9 0.95 0.001 0.5 2';
+const solrefAttr = (n = 'solref', d = '제약 솔버 참조 파라미터 (timeconst dampratio).'): MjcfAttr => a(n, 'real(2)', d, SOLREF_DEF);
+const solimpAttr = (n = 'solimp', d = '제약 임피던스 파라미터 (dmin dmax width midpoint power).'): MjcfAttr => a(n, 'real(5)', d, SOLIMP_DEF);
+
+// 센서 공통 속성
+const sensorCommon: MjcfAttr[] = [
+  nameAttr('센서'),
+  a('noise', 'real', '노이즈 표준편차. 시뮬레이션에는 적용되지 않으며 정보용으로만 저장된다.', '0'),
+  a('cutoff', 'real', '양수이면 센서 출력의 절댓값을 이 값으로 제한한다.', '0'),
+  userAttr,
+];
+
+// 액추에이터 공통 속성
+const actuatorCommon: MjcfAttr[] = [
+  nameAttr('액추에이터'),
+  classAttr,
+  groupAttr,
+  a('ctrllimited', '[false, true, auto]', '제어 입력을 ctrlrange로 제한할지 여부. auto이면 ctrlrange 지정 시 활성화(compiler autolimits).', 'auto', AUTOBOOL),
+  a('forcelimited', '[false, true, auto]', '출력 힘을 forcerange로 제한할지 여부.', 'auto', AUTOBOOL),
+  a('actlimited', '[false, true, auto]', '활성(activation) 상태를 actrange로 제한할지 여부.', 'auto', AUTOBOOL),
+  a('ctrlrange', 'real(2)', '제어 입력 범위.', '0 0'),
+  a('forcerange', 'real(2)', '출력 힘 범위.', '0 0'),
+  a('actrange', 'real(2)', '활성 상태 범위.', '0 0'),
+  a('lengthrange', 'real(2)', '액추에이터 길이 범위 (근육 등에서 사용).', '0 0'),
+  a('gear', 'real(6)', '전달(transmission) 기어비. 힌지/슬라이드 관절에는 첫 번째 값만 사용된다.', '1 0 0 0 0 0'),
+  a('cranklength', 'real', 'slider-crank 전달의 크랭크 길이.', '0'),
+  a('joint', 'string', '구동할 관절 이름 (전달 대상).'),
+  a('jointinparent', 'string', '관절 전달과 같지만 ball/free 관절에서 부모 프레임 기준으로 토크를 적용.'),
+  a('tendon', 'string', '구동할 텐던 이름.'),
+  a('site', 'string', '힘/토크를 가할 site 이름 (site 전달).'),
+  a('refsite', 'string', 'site 전달에서 기준 프레임으로 쓸 site (데카르트 제어).'),
+  a('body', 'string', '구동할 body 이름 (adhesion 등 body 전달).'),
+  a('cranksite', 'string', 'slider-crank 전달의 크랭크 site.'),
+  a('slidersite', 'string', 'slider-crank 전달의 슬라이더 site.'),
+  a('actearly', '[false, true]', '활성 상태 갱신을 같은 스텝의 힘 계산에 즉시 반영할지 여부.', 'false', BOOL),
+  userAttr,
+];
+
+function actuatorEl(name: string, desc: string, extra: MjcfAttr[], snippet: string): MjcfElement {
+  return {
+    name,
+    parents: ['actuator', 'default'],
+    desc,
+    attrs: [...actuatorCommon, ...extra],
+    snippet,
+    docUrl: DOC + 'actuator-' + name,
+  };
+}
+
+function siteSensor(name: string, desc: string): MjcfElement {
+  return {
+    name,
+    parents: ['sensor'],
+    desc,
+    attrs: [...sensorCommon, a('site', 'string', '센서를 부착할 site 이름 (필수).')],
+    snippet: `<${name} name="${name}1" site="imu"/>`,
+    docUrl: DOC + 'sensor-' + name,
+  };
+}
+
+function refSensor(tag: string, ref: string, refDesc: string, desc: string): MjcfElement {
+  return {
+    name: tag,
+    parents: ['sensor'],
+    desc,
+    attrs: [...sensorCommon, a(ref, 'string', refDesc)],
+    snippet: `<${tag} name="${tag}1" ${ref}="${ref}1"/>`,
+    docUrl: DOC + 'sensor-' + tag,
+  };
+}
+
+const FRAME_OBJTYPES = ['body', 'xbody', 'geom', 'site', 'camera'];
+function frameSensor(tag: string, desc: string, withRef = true): MjcfElement {
+  const attrs: MjcfAttr[] = [
+    ...sensorCommon,
+    a('objtype', '[body, xbody, geom, site, camera]', '측정 대상 객체 타입. body는 관성 프레임, xbody는 body 프레임.', undefined, FRAME_OBJTYPES),
+    a('objname', 'string', '측정 대상 객체 이름 (필수).'),
+  ];
+  if (withRef) {
+    attrs.push(
+      a('reftype', '[body, xbody, geom, site, camera]', '기준 프레임 객체 타입. 지정하면 값이 이 프레임 기준으로 표현된다.', undefined, FRAME_OBJTYPES),
+      a('refname', 'string', '기준 프레임 객체 이름. 생략하면 월드 프레임 기준.'),
+    );
+  }
+  return {
+    name: tag,
+    parents: ['sensor'],
+    desc,
+    attrs,
+    snippet: `<${tag} name="${tag}1" objtype="site" objname="ee"/>`,
+    docUrl: DOC + 'sensor-' + tag,
+  };
+}
+
+// 텐던 공통 속성
+const tendonCommon: MjcfAttr[] = [
+  nameAttr('텐던'),
+  classAttr,
+  groupAttr,
+  a('limited', '[false, true, auto]', '텐던 길이 제한 사용 여부. auto이면 range 지정 시 활성화.', 'auto', AUTOBOOL),
+  a('actuatorfrclimited', '[false, true, auto]', '텐던에 작용하는 액추에이터 힘 합을 제한할지 여부.', 'auto', AUTOBOOL),
+  a('range', 'real(2)', '텐던 길이 허용 범위.', '0 0'),
+  a('actuatorfrcrange', 'real(2)', '액추에이터 힘 합의 허용 범위.', '0 0'),
+  solrefAttr('solreflimit', '길이 제한 제약의 solref.'),
+  solimpAttr('solimplimit', '길이 제한 제약의 solimp.'),
+  solrefAttr('solreffriction', '마찰 손실 제약의 solref.'),
+  solimpAttr('solimpfriction', '마찰 손실 제약의 solimp.'),
+  a('margin', 'real', '제한 제약이 활성화되는 거리 여유.', '0'),
+  a('frictionloss', 'real', '건마찰 손실(마찰력 크기).', '0'),
+  a('springlength', 'real(2)', '스프링 휴지 길이 (또는 데드밴드 범위). -1이면 초기 길이를 사용.', '-1 -1'),
+  a('stiffness', 'real', '스프링 강성.', '0'),
+  a('damping', 'real', '감쇠 계수.', '0'),
+  a('armature', 'real', '텐던에 추가되는 관성(armature).', '0'),
+  userAttr,
+];
+
+// ---------------------------------------------------------------------------
+// 요소 목록
+// ---------------------------------------------------------------------------
+
+export const MJCF_ELEMENTS: MjcfElement[] = [
+  // ----- 최상위 -----
+  {
+    name: 'mujoco',
+    parents: [],
+    desc: 'MJCF 파일의 루트 요소. 모든 모델 요소는 이 안에 위치한다.',
+    attrs: [a('model', 'string', '모델 이름. UI와 저장 파일에 표시된다.', 'MuJoCo Model')],
+    snippet: '<mujoco model="example">\n  <worldbody>\n    <geom type="plane" size="1 1 0.1"/>\n  </worldbody>\n</mujoco>',
+    docUrl: DOC + 'mujoco',
+  },
+  {
+    name: 'compiler',
+    parents: ['mujoco'],
+    desc: 'MJCF를 mjModel로 컴파일하는 방식을 지정한다 (각도 단위, 에셋 경로, 관성 계산 등). URDF를 로드할 때는 <robot> 안에 <mujoco><compiler .../></mujoco>를 넣어 meshdir, discardvisual, fusestatic 등을 지정할 수 있다.',
+    attrs: [
+      a('autolimits', '[false, true]', 'true이면 range가 지정된 경우 limited 등을 자동으로 활성화한다.', 'true', BOOL),
+      a('angle', '[radian, degree]', 'MJCF의 각도 단위. URDF는 항상 radian.', 'degree', ['radian', 'degree']),
+      a('eulerseq', 'string', 'euler 속성의 회전 순서 (예: xyz, XYZ, zyx). 소문자는 회전 축(intrinsic), 대문자는 고정 축(extrinsic).', 'xyz'),
+      a('meshdir', 'string', 'mesh 파일을 찾을 디렉터리.'),
+      a('texturedir', 'string', 'texture 파일을 찾을 디렉터리.'),
+      a('assetdir', 'string', 'meshdir와 texturedir를 동시에 지정.'),
+      a('strippath', '[false, true]', '파일 이름에서 경로를 제거할지 여부. URDF에서는 기본 true.', 'false', BOOL),
+      a('discardvisual', '[false, true]', '충돌에 쓰이지 않는 시각 전용 geom을 제거할지 여부. URDF에서는 기본 true.', 'false', BOOL),
+      a('fusestatic', '[false, true]', '관절 없는 body를 부모에 병합할지 여부. URDF에서는 기본 true.', 'false', BOOL),
+      a('inertiafromgeom', '[false, true, auto]', 'geom으로부터 body 관성을 계산할지 여부. auto는 inertial 요소가 없을 때만 계산.', 'auto', AUTOBOOL),
+      a('inertiagrouprange', 'int(2)', '관성 계산에 포함할 geom group 범위.', '0 5'),
+      a('boundmass', 'real', 'body 질량의 최솟값.', '0'),
+      a('boundinertia', 'real', 'body 관성 대각성분의 최솟값.', '0'),
+      a('settotalmass', 'real', '양수이면 전체 질량이 이 값이 되도록 스케일한다.', '-1'),
+      a('balanceinertia', '[false, true]', '삼각 부등식을 위반하는 관성을 보정할지 여부.', 'false', BOOL),
+      a('fitaabb', '[false, true]', 'mesh에 원시 도형을 맞출 때 AABB를 사용할지 여부 (기본은 관성 등가).', 'false', BOOL),
+      a('usethread', '[false, true]', '컴파일 시 멀티스레드 사용 여부.', 'true', BOOL),
+      a('saveinertial', '[false, true]', '저장 시 계산된 관성을 explicit inertial 요소로 기록할지 여부.', 'false', BOOL),
+      a('alignfree', '[false, true]', 'free joint를 가진 body의 프레임을 관성 프레임에 정렬할지 여부.', 'false', BOOL),
+    ],
+    snippet: '<compiler angle="radian" meshdir="assets" autolimits="true"/>',
+    docUrl: DOC + 'compiler',
+  },
+  {
+    name: 'option',
+    parents: ['mujoco'],
+    desc: '시뮬레이션 물리 옵션(mjOption)을 설정한다. 시간 간격, 중력, 적분기, 솔버 등을 지정하며 자식으로 flag 요소를 가질 수 있다.',
+    attrs: [
+      a('timestep', 'real', '시뮬레이션 시간 간격(초).', '0.002'),
+      a('gravity', 'real(3)', '중력 가속도 벡터.', '0 0 -9.81'),
+      a('wind', 'real(3)', '바람 속도 벡터 (유체 모델용).', '0 0 0'),
+      a('magnetic', 'real(3)', '전역 자기장 (magnetometer 센서용).', '0 -0.5 0'),
+      a('density', 'real', '매질 밀도 (유체 항력/양력 계산용). 공기는 약 1.2.', '0'),
+      a('viscosity', 'real', '매질 점성도. 공기는 약 0.00002.', '0'),
+      a('integrator', '[Euler, RK4, implicit, implicitfast]', '수치 적분기.', 'Euler', ['Euler', 'RK4', 'implicit', 'implicitfast']),
+      a('cone', '[pyramidal, elliptic]', '마찰 원뿔 모델.', 'pyramidal', ['pyramidal', 'elliptic']),
+      a('jacobian', '[dense, sparse, auto]', '자코비안 표현 방식. auto는 자유도 수에 따라 선택.', 'auto', ['dense', 'sparse', 'auto']),
+      a('solver', '[PGS, CG, Newton]', '제약 솔버 알고리즘.', 'Newton', ['PGS', 'CG', 'Newton']),
+      a('iterations', 'int', '제약 솔버 최대 반복 횟수.', '100'),
+      a('tolerance', 'real', '솔버 조기 종료 허용 오차.', '1e-8'),
+      a('ls_iterations', 'int', 'CG/Newton 라인서치 최대 반복 횟수.', '50'),
+      a('ls_tolerance', 'real', '라인서치 허용 오차.', '0.01'),
+      a('noslip_iterations', 'int', 'noslip 솔버 반복 횟수 (0이면 비활성).', '0'),
+      a('noslip_tolerance', 'real', 'noslip 솔버 허용 오차.', '1e-6'),
+      a('ccd_tolerance', 'real', '볼록 충돌 검출(CCD) 허용 오차.', '1e-6'),
+      a('impratio', 'real', '마찰 차원과 법선 차원의 임피던스 비율 (elliptic cone에서 미끄러짐 감소).', '1'),
+      a('o_margin', 'real', 'override 플래그 활성 시 모든 접촉에 적용할 margin.', '0'),
+      a('o_solref', 'real(2)', 'override 플래그 활성 시 적용할 solref.', SOLREF_DEF),
+      a('o_solimp', 'real(5)', 'override 플래그 활성 시 적용할 solimp.', SOLIMP_DEF),
+      a('o_friction', 'real(5)', 'override 플래그 활성 시 적용할 접촉 마찰.', '1 1 0.005 0.0001 0.0001'),
+      a('sdf_iterations', 'int', 'SDF 충돌 검출 반복 횟수.', '10'),
+      a('sdf_initpoints', 'int', 'SDF 충돌 검출 초기 점 개수.', '40'),
+      a('actuatorgroupdisable', 'int(31)', '비활성화할 액추에이터 그룹 목록.'),
+    ],
+    snippet: '<option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast">\n  <flag warmstart="enable"/>\n</option>',
+    docUrl: DOC + 'option',
+  },
+  {
+    name: 'flag',
+    parents: ['option'],
+    desc: '시뮬레이션 파이프라인의 개별 기능을 켜거나 끈다 (mjtDisableBit/mjtEnableBit). 각 속성 값은 enable 또는 disable이다.',
+    attrs: [
+      ...(
+        [
+          ['constraint', 'enable', '모든 제약 처리'],
+          ['equality', 'enable', '등식 제약'],
+          ['frictionloss', 'enable', '관절/텐던 마찰 손실'],
+          ['limit', 'enable', '관절/텐던 범위 제한'],
+          ['contact', 'enable', '접촉 처리 (충돌 검출 포함)'],
+          ['spring', 'enable', '관절/텐던 스프링 수동력'],
+          ['damper', 'enable', '관절/텐던 감쇠 수동력'],
+          ['gravity', 'enable', '중력'],
+          ['clampctrl', 'enable', 'ctrlrange에 따른 제어 입력 클램핑'],
+          ['warmstart', 'enable', '이전 스텝 해로 솔버 워밍스타트'],
+          ['filterparent', 'enable', '부모-자식 body 간 접촉 필터링'],
+          ['actuation', 'enable', '액추에이터 힘'],
+          ['refsafe', 'enable', 'solref 시간 상수를 2*timestep 이상으로 보정'],
+          ['sensor', 'enable', '센서 계산'],
+          ['midphase', 'enable', 'BVH 기반 midphase 충돌 검출'],
+          ['eulerdamp', 'enable', 'Euler 적분기에서 관절 감쇠의 암시적 적분'],
+          ['nativeccd', 'enable', 'MuJoCo 자체 CCD 구현 사용 (disable 시 libccd)'],
+          ['override', 'disable', 'o_margin/o_solref/o_solimp/o_friction 으로 접촉 파라미터 덮어쓰기'],
+          ['energy', 'disable', '위치/운동 에너지 계산'],
+          ['fwdinv', 'disable', '순동역학/역동역학 비교 계산'],
+          ['invdiscrete', 'disable', '이산시간 역동역학'],
+          ['multiccd', 'disable', '볼록 충돌 쌍에서 다중 접촉점 생성'],
+        ] as [string, string, string][]
+      ).map(([n, d, s]) => a(n, '[disable, enable]', `${s}. 기본 ${d}.`, d, ['disable', 'enable'])),
+    ],
+    snippet: '<option>\n  <flag contact="disable" gravity="enable"/>\n</option>',
+    docUrl: DOC + 'option-flag',
+  },
+  {
+    name: 'size',
+    parents: ['mujoco'],
+    desc: '모델 크기 관련 설정 (메모리 할당, 사용자 데이터 크기 등)을 지정한다. 대부분은 컴파일러가 자동으로 결정한다.',
+    attrs: [
+      a('memory', 'string', 'mjData 아레나(제약/스택) 메모리 크기. 예: "100M", "1G". -1이면 자동.', '-1'),
+      a('njmax', 'int', '(구버전 호환) 최대 제약 수. memory 사용을 권장.', '-1'),
+      a('nconmax', 'int', '(구버전 호환) 최대 접촉 수.', '-1'),
+      a('nuserdata', 'int', 'mjData.userdata 배열 크기.', '0'),
+      a('nkey', 'int', '키프레임 개수 (keyframe 요소가 더 많으면 그 수를 사용).', '0'),
+      a('nuser_body', 'int', 'body user 데이터 크기. -1이면 XML에서 자동 결정.', '-1'),
+      a('nuser_jnt', 'int', 'joint user 데이터 크기.', '-1'),
+      a('nuser_geom', 'int', 'geom user 데이터 크기.', '-1'),
+      a('nuser_site', 'int', 'site user 데이터 크기.', '-1'),
+      a('nuser_cam', 'int', 'camera user 데이터 크기.', '-1'),
+      a('nuser_tendon', 'int', 'tendon user 데이터 크기.', '-1'),
+      a('nuser_actuator', 'int', 'actuator user 데이터 크기.', '-1'),
+      a('nuser_sensor', 'int', 'sensor user 데이터 크기.', '-1'),
+    ],
+    snippet: '<size memory="100M"/>',
+    docUrl: DOC + 'size',
+  },
+
+  // ----- visual -----
+  {
+    name: 'visual',
+    parents: ['mujoco'],
+    desc: '시각화 설정(mjVisual)의 컨테이너. 시뮬레이션 결과에는 영향을 주지 않으며 global, quality, headlight, map, scale, rgba 하위 요소를 가진다.',
+    attrs: [],
+    snippet: '<visual>\n  <global offwidth="1280" offheight="720"/>\n  <headlight diffuse="0.6 0.6 0.6"/>\n</visual>',
+    docUrl: DOC + 'visual',
+  },
+  {
+    name: 'global',
+    parents: ['visual'],
+    desc: '전역 시각화 설정. 자유 카메라의 초기 시야, 오프스크린 버퍼 크기 등을 지정한다.',
+    attrs: [
+      a('orthographic', '[false, true]', '자유 카메라를 직교 투영으로 사용할지 여부.', 'false', BOOL),
+      a('fovy', 'real', '자유 카메라의 수직 시야각(도).', '45'),
+      a('ipd', 'real', '입체 렌더링 눈 사이 거리.', '0.068'),
+      a('azimuth', 'real', '자유 카메라 초기 방위각(도).', '90'),
+      a('elevation', 'real', '자유 카메라 초기 고도각(도).', '-45'),
+      a('linewidth', 'real', '선 렌더링 두께.', '1'),
+      a('glow', 'real', '선택된 객체의 발광 강도.', '0.3'),
+      a('realtime', 'real', '뷰어의 초기 실시간 배율.', '1'),
+      a('offwidth', 'int', '오프스크린 렌더 버퍼 너비(px).', '640'),
+      a('offheight', 'int', '오프스크린 렌더 버퍼 높이(px).', '480'),
+      a('ellipsoidinertia', '[false, true]', '관성 시각화를 박스 대신 타원체로 표시.', 'false', BOOL),
+      a('bvactive', '[false, true]', '충돌 중인 bounding volume을 강조 표시.', 'true', BOOL),
+    ],
+    snippet: '<global offwidth="1920" offheight="1080" azimuth="120" elevation="-20"/>',
+    docUrl: DOC + 'visual-global',
+  },
+  {
+    name: 'quality',
+    parents: ['visual'],
+    desc: '렌더링 품질 설정 (그림자 해상도, 안티에일리어싱, 도형 분할 수).',
+    attrs: [
+      a('shadowsize', 'int', '그림자 맵 텍스처 크기. 0이면 그림자 비활성.', '4096'),
+      a('offsamples', 'int', '오프스크린 렌더링 멀티샘플 수.', '4'),
+      a('numslices', 'int', '곡면 도형의 경도 방향 분할 수.', '28'),
+      a('numstacks', 'int', '곡면 도형의 위도 방향 분할 수.', '16'),
+      a('numquads', 'int', '박스/평면 면당 사각형 분할 수.', '4'),
+    ],
+    snippet: '<quality shadowsize="8192" offsamples="8"/>',
+    docUrl: DOC + 'visual-quality',
+  },
+  {
+    name: 'headlight',
+    parents: ['visual'],
+    desc: '카메라를 따라다니는 헤드라이트 조명 설정.',
+    attrs: [
+      a('ambient', 'real(3)', '주변광 색.', '0.1 0.1 0.1'),
+      a('diffuse', 'real(3)', '확산광 색.', '0.4 0.4 0.4'),
+      a('specular', 'real(3)', '반사광 색.', '0.5 0.5 0.5'),
+      a('active', 'int', '헤드라이트 사용 여부 (0 또는 1).', '1'),
+    ],
+    snippet: '<headlight ambient="0.3 0.3 0.3" diffuse="0.6 0.6 0.6" specular="0 0 0"/>',
+    docUrl: DOC + 'visual-headlight',
+  },
+  {
+    name: 'map',
+    parents: ['visual'],
+    desc: '마우스 섭동, 안개, 클리핑 평면 등 시각화 매핑 파라미터. znear/zfar는 모델 extent에 대한 상대값이다.',
+    attrs: [
+      a('stiffness', 'real', '마우스 섭동 병진 강성.', '100'),
+      a('stiffnessrot', 'real', '마우스 섭동 회전 강성.', '500'),
+      a('force', 'real', '힘 시각화 스케일.', '0.005'),
+      a('torque', 'real', '토크 시각화 스케일.', '0.1'),
+      a('alpha', 'real', '투명 모드에서 geom의 알파값.', '0.3'),
+      a('fogstart', 'real', '안개 시작 거리 (extent 배수).', '3'),
+      a('fogend', 'real', '안개 끝 거리 (extent 배수).', '10'),
+      a('znear', 'real', '근거리 클리핑 평면 (extent 배수).', '0.01'),
+      a('zfar', 'real', '원거리 클리핑 평면 (extent 배수).', '50'),
+      a('haze', 'real', '지평선 헤이즈 비율.', '0.3'),
+      a('shadowclip', 'real', '방향성 조명 그림자 클리핑 범위 (extent 배수).', '1'),
+      a('shadowscale', 'real', '스포트라이트 그림자 클리핑 스케일.', '0.6'),
+      a('actuatortendon', 'real', '액추에이터가 붙은 텐던의 두께 배율.', '2'),
+    ],
+    snippet: '<map znear="0.001" zfar="100"/>',
+    docUrl: DOC + 'visual-map',
+  },
+  {
+    name: 'scale',
+    parents: ['visual'],
+    desc: '시각화 장식 요소(접촉점, 관절 축, 프레임 등)의 크기 배율. 값은 모델 meansize에 대한 상대값이다.',
+    attrs: [
+      a('forcewidth', 'real', '힘 화살표 두께.', '0.1'),
+      a('contactwidth', 'real', '접촉점 표시 너비.', '0.3'),
+      a('contactheight', 'real', '접촉점 표시 높이.', '0.1'),
+      a('connect', 'real', '연결선 두께.', '0.2'),
+      a('com', 'real', '질량중심 표시 크기.', '0.4'),
+      a('camera', 'real', '카메라 표시 크기.', '0.3'),
+      a('light', 'real', '조명 표시 크기.', '0.3'),
+      a('selectpoint', 'real', '선택점 표시 크기.', '0.2'),
+      a('jointlength', 'real', '관절 축 표시 길이.', '1'),
+      a('jointwidth', 'real', '관절 축 표시 두께.', '0.1'),
+      a('actuatorlength', 'real', '액추에이터 표시 길이.', '0.7'),
+      a('actuatorwidth', 'real', '액추에이터 표시 두께.', '0.2'),
+      a('framelength', 'real', '좌표 프레임 축 길이.', '1'),
+      a('framewidth', 'real', '좌표 프레임 축 두께.', '0.1'),
+      a('constraint', 'real', '제약 위반 표시 두께.', '0.1'),
+      a('slidercrank', 'real', 'slider-crank 표시 두께.', '0.2'),
+    ],
+    snippet: '<scale framelength="0.5" framewidth="0.02" contactwidth="0.1"/>',
+    docUrl: DOC + 'visual-scale',
+  },
+  {
+    name: 'rgba',
+    parents: ['visual'],
+    desc: '시각화 장식 요소의 색상(R G B A) 설정.',
+    attrs: [
+      a('fog', 'real(4)', '안개 색.', '0 0 0 1'),
+      a('haze', 'real(4)', '헤이즈 색.', '1 1 1 1'),
+      a('force', 'real(4)', '섭동 힘 색.', '1 0.5 0.5 1'),
+      a('inertia', 'real(4)', '관성 박스 색.', '0.8 0.2 0.2 0.6'),
+      a('joint', 'real(4)', '관절 축 색.', '0.2 0.6 0.8 1'),
+      a('actuator', 'real(4)', '액추에이터 색.', '0.2 0.25 0.2 1'),
+      a('com', 'real(4)', '질량중심 색.', '0.9 0.9 0.9 1'),
+      a('camera', 'real(4)', '카메라 표시 색.', '0.6 0.9 0.6 1'),
+      a('light', 'real(4)', '조명 표시 색.', '0.6 0.6 0.9 1'),
+      a('selectpoint', 'real(4)', '선택점 색.', '0.9 0.9 0.1 1'),
+      a('connect', 'real(4)', '연결선 색.', '0.2 0.2 0.8 1'),
+      a('contactpoint', 'real(4)', '접촉점 색.', '0.9 0.6 0.2 1'),
+      a('contactforce', 'real(4)', '접촉력 색.', '0.7 0.9 0.9 1'),
+      a('contactfriction', 'real(4)', '접촉 마찰력 색.', '0.9 0.8 0.4 1'),
+      a('constraint', 'real(4)', '제약 위반 표시 색.', '0.9 0 0 1'),
+    ],
+    snippet: '<rgba haze="0.15 0.25 0.35 1" contactpoint="1 0 0 1"/>',
+    docUrl: DOC + 'visual-rgba',
+  },
+  {
+    name: 'statistic',
+    parents: ['mujoco'],
+    desc: '컴파일러가 계산하는 모델 통계값을 덮어쓴다. 주로 시각화 스케일과 초기 카메라 위치에 영향을 준다.',
+    attrs: [
+      a('meaninertia', 'real', '평균 관성 (솔버 스케일링용).'),
+      a('meanmass', 'real', '평균 body 질량.'),
+      a('meansize', 'real', '평균 body 크기 (시각화 스케일 기준).'),
+      a('extent', 'real', '모델 공간 크기 (카메라 거리, 클리핑 기준).'),
+      a('center', 'real(3)', '모델 중심 (자유 카메라 초기 시점).'),
+    ],
+    snippet: '<statistic center="0 0 0.5" extent="1.5"/>',
+    docUrl: DOC + 'statistic',
+  },
+
+  // ----- default -----
+  {
+    name: 'default',
+    parents: ['mujoco', 'default'],
+    desc: '속성 기본값 클래스를 정의한다. 중첩된 default는 부모 클래스를 상속하며, 최상위 클래스 이름은 main이다. 내부에 geom, joint, site, motor 등 요소를 넣어 기본값을 지정한다.',
+    attrs: [a('class', 'string', '기본값 클래스 이름. 최상위는 생략 가능하며 main으로 취급된다.')],
+    snippet: '<default>\n  <geom rgba="0.8 0.6 0.4 1"/>\n  <default class="arm">\n    <joint damping="1" armature="0.01"/>\n  </default>\n</default>',
+    docUrl: DOC + 'default',
+  },
+
+  // ----- asset -----
+  {
+    name: 'asset',
+    parents: ['mujoco'],
+    desc: 'mesh, texture, material, hfield 등 재사용 가능한 에셋의 컨테이너. 에셋은 이름으로 참조된다.',
+    attrs: [],
+    snippet: '<asset>\n  <texture name="grid" type="2d" builtin="checker" rgb1=".1 .2 .3" rgb2=".2 .3 .4" width="300" height="300"/>\n  <material name="grid" texture="grid" texrepeat="8 8" reflectance=".2"/>\n</asset>',
+    docUrl: DOC + 'asset',
+  },
+  {
+    name: 'mesh',
+    parents: ['asset'],
+    desc: '삼각형 메시 에셋. STL, OBJ, MSH 파일 또는 직접 지정한 정점/면으로 생성하며, 충돌 계산에는 볼록 껍질(convex hull)이 사용된다.',
+    attrs: [
+      nameAttr('메시 (생략 시 파일 이름)'),
+      classAttr,
+      a('file', 'string', '메시 파일 경로 (.stl, .obj, .msh). compiler meshdir 기준.'),
+      a('content_type', 'string', '파일 MIME 타입 (예: model/stl, model/obj). 생략 시 확장자로 추론.'),
+      a('scale', 'real(3)', '정점 좌표 스케일.', '1 1 1'),
+      a('refpos', 'real(3)', '메시 좌표의 기준 위치 (이 점이 원점이 되도록 이동).', '0 0 0'),
+      a('refquat', 'real(4)', '메시 좌표의 기준 방향.', '1 0 0 0'),
+      a('vertex', 'real(3*nvert)', '정점 좌표를 직접 지정.'),
+      a('normal', 'real(3*nvert)', '정점 법선을 직접 지정.'),
+      a('texcoord', 'real(2*nvert)', '텍스처 좌표를 직접 지정.'),
+      a('face', 'int(3*nface)', '삼각형 면 인덱스를 직접 지정.'),
+      a('smoothnormal', '[false, true]', '법선을 부드럽게 평균 처리할지 여부.', 'false', BOOL),
+      a('maxhullvert', 'int', '볼록 껍질 최대 정점 수. -1이면 제한 없음.', '-1'),
+      a('inertia', '[convex, exact, legacy, shell]', '메시 관성 계산 방식.', 'legacy', ['convex', 'exact', 'legacy', 'shell']),
+    ],
+    snippet: '<mesh name="link1" file="link1.stl" scale="0.001 0.001 0.001"/>',
+    docUrl: DOC + 'asset-mesh',
+  },
+  {
+    name: 'hfield',
+    parents: ['asset'],
+    desc: '높이맵(height field) 에셋. PNG 이미지나 바이너리 파일, 또는 직접 지정한 고도 데이터로 지형을 만든다.',
+    attrs: [
+      nameAttr('높이맵'),
+      a('file', 'string', '높이 데이터 파일 (PNG 또는 MuJoCo 바이너리).'),
+      a('content_type', 'string', '파일 MIME 타입.'),
+      a('nrow', 'int', '직접 지정 시 행 수.', '0'),
+      a('ncol', 'int', '직접 지정 시 열 수.', '0'),
+      a('elevation', 'real(nrow*ncol)', '고도 데이터 (자동으로 0–1 정규화).'),
+      a('size', 'real(4)', '(radius_x, radius_y, elevation_z, base_z) 크기 (필수).'),
+    ],
+    snippet: '<hfield name="terrain" file="terrain.png" size="10 10 1 0.1"/>',
+    docUrl: DOC + 'asset-hfield',
+  },
+  {
+    name: 'texture',
+    parents: ['asset'],
+    desc: '텍스처 에셋. 이미지 파일을 불러오거나 builtin 절차적 텍스처(체커, 그라디언트 등)를 생성한다. skybox 타입은 배경으로 사용된다.',
+    attrs: [
+      nameAttr('텍스처'),
+      a('type', '[2d, cube, skybox]', '텍스처 타입. 2d는 평면/UV 매핑, cube는 큐브맵, skybox는 배경.', 'cube', ['2d', 'cube', 'skybox']),
+      a('colorspace', '[auto, linear, sRGB]', '색 공간.', 'auto', ['auto', 'linear', 'sRGB']),
+      a('file', 'string', '이미지 파일 (PNG 등). compiler texturedir 기준.'),
+      a('content_type', 'string', '파일 MIME 타입.'),
+      a('gridsize', 'int(2)', '단일 파일로 큐브/스카이박스를 만들 때의 격자 크기 (행 열).', '1 1'),
+      a('gridlayout', 'string', '격자 내 면 배치 문자열 (R L U D F B 및 .).'),
+      a('fileright', 'string', '큐브맵 +X 면 파일.'),
+      a('fileleft', 'string', '큐브맵 -X 면 파일.'),
+      a('fileup', 'string', '큐브맵 +Y 면 파일.'),
+      a('filedown', 'string', '큐브맵 -Y 면 파일.'),
+      a('filefront', 'string', '큐브맵 +Z 면 파일.'),
+      a('fileback', 'string', '큐브맵 -Z 면 파일.'),
+      a('builtin', '[none, gradient, checker, flat]', '절차적 텍스처 종류.', 'none', ['none', 'gradient', 'checker', 'flat']),
+      a('rgb1', 'real(3)', 'builtin 텍스처의 첫 번째 색.', '0.8 0.8 0.8'),
+      a('rgb2', 'real(3)', 'builtin 텍스처의 두 번째 색.', '0.5 0.5 0.5'),
+      a('mark', '[none, edge, cross, random]', 'builtin 텍스처 위에 그릴 표시.', 'none', ['none', 'edge', 'cross', 'random']),
+      a('markrgb', 'real(3)', '표시 색.', '0 0 0'),
+      a('random', 'real', 'mark="random"일 때 점을 찍을 확률.', '0.01'),
+      a('width', 'int', 'builtin 텍스처 너비(px).', '0'),
+      a('height', 'int', 'builtin 텍스처 높이(px).', '0'),
+      a('hflip', '[false, true]', '이미지 좌우 반전.', 'false', BOOL),
+      a('vflip', '[false, true]', '이미지 상하 반전.', 'false', BOOL),
+      a('nchannel', 'int', '채널 수 (3 또는 4).', '3'),
+    ],
+    snippet: '<texture name="sky" type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>',
+    docUrl: DOC + 'asset-texture',
+  },
+  {
+    name: 'material',
+    parents: ['asset', 'default'],
+    desc: '재질 에셋. geom, site, skin, tendon에 색상, 텍스처, 반사 특성을 지정한다. 재질의 rgba는 geom의 rgba가 기본값일 때만 적용된다.',
+    attrs: [
+      nameAttr('재질'),
+      classAttr,
+      a('texture', 'string', '적용할 텍스처 이름.'),
+      a('texrepeat', 'real(2)', '텍스처 반복 횟수 (2d 텍스처).', '1 1'),
+      a('texuniform', '[false, true]', 'true이면 객체 크기에 관계없이 단위 길이당 반복.', 'false', BOOL),
+      a('emission', 'real', '자체 발광 강도 (rgba 배수).', '0'),
+      a('specular', 'real', '반사광 강도.', '0.5'),
+      a('shininess', 'real', '광택도 (0–1).', '0.5'),
+      a('reflectance', 'real', '거울 반사율 (0–1). 평면/박스에서만 렌더링.', '0'),
+      a('metallic', 'real', 'PBR 금속성 (외부 렌더러용).'),
+      a('roughness', 'real', 'PBR 거칠기 (외부 렌더러용).'),
+      rgbaAttr('1 1 1 1'),
+    ],
+    snippet: '<material name="metal" rgba="0.7 0.7 0.75 1" specular="0.8" shininess="0.6" reflectance="0.1"/>',
+    docUrl: DOC + 'asset-material',
+  },
+
+  // ----- worldbody / body -----
+  {
+    name: 'worldbody',
+    parents: ['mujoco'],
+    desc: '월드 body(body 0)를 정의하는 루트 요소. 고정된 지면, 조명, 카메라와 모든 최상위 body가 여기에 들어간다. 이름이나 관절을 가질 수 없다.',
+    attrs: [],
+    snippet: '<worldbody>\n  <light pos="0 0 3" dir="0 0 -1"/>\n  <geom type="plane" size="5 5 0.1"/>\n  <body name="box" pos="0 0 1">\n    <freejoint/>\n    <geom type="box" size="0.1 0.1 0.1"/>\n  </body>\n</worldbody>',
+    docUrl: DOC + 'body',
+  },
+  {
+    name: 'body',
+    parents: BODY_PARENTS,
+    desc: '운동학적 트리의 강체(body)를 정의한다. 자식 joint로 부모에 대한 자유도를 가지며, 관절이 없으면 부모에 고정(weld)된다. geom, site, camera, light, 하위 body 등을 포함할 수 있다.',
+    attrs: [
+      nameAttr('body'),
+      a('childclass', 'string', '이 body와 모든 자손 요소에 기본 적용할 default 클래스.'),
+      a('mocap', '[false, true]', 'true이면 모션캡처 body가 되어 mocap_pos/mocap_quat로 직접 위치를 제어한다 (worldbody의 직계 자식만 가능, 관절 불가).', 'false', BOOL),
+      ...poseAttrs(),
+      a('gravcomp', 'real', '중력 보상 비율 (1이면 중력을 완전히 상쇄).', '0'),
+      userAttr,
+    ],
+    snippet: '<body name="link1" pos="0 0 0.5">\n  <joint name="j1" type="hinge" axis="0 0 1"/>\n  <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.04"/>\n</body>',
+    docUrl: DOC + 'body',
+  },
+  {
+    name: 'inertial',
+    parents: ['body'],
+    desc: 'body의 질량과 관성을 명시적으로 지정한다. 생략하면 (inertiafromgeom 설정에 따라) geom으로부터 계산된다.',
+    attrs: [
+      a('pos', 'real(3)', '질량중심 위치 (body 프레임 기준, 필수).'),
+      a('quat', 'real(4)', '관성 주축 방향.', '1 0 0 0'),
+      a('axisangle', 'real(4)', '관성 주축 방향 (축-각도).'),
+      a('xyaxes', 'real(6)', '관성 주축 방향 (X, Y축).'),
+      a('zaxis', 'real(3)', '관성 주축 방향 (Z축).'),
+      a('euler', 'real(3)', '관성 주축 방향 (오일러 각).'),
+      a('mass', 'real', '질량 (필수, 양수).'),
+      a('diaginertia', 'real(3)', '주축 기준 대각 관성 모멘트.'),
+      a('fullinertia', 'real(6)', '전체 관성 행렬 (Ixx Iyy Izz Ixy Ixz Iyz). 지정 시 quat 무시.'),
+    ],
+    snippet: '<inertial pos="0 0 0" mass="1.2" diaginertia="0.01 0.01 0.005"/>',
+    docUrl: DOC + 'body-inertial',
+  },
+  {
+    name: 'joint',
+    parents: ['body', 'default'],
+    desc: 'body와 부모 사이의 운동 자유도를 정의한다. hinge(회전), slide(직선), ball(구면), free(6자유도) 타입이 있다.',
+    attrs: [
+      nameAttr('관절'),
+      classAttr,
+      a('type', '[free, ball, slide, hinge]', '관절 타입.', 'hinge', ['free', 'ball', 'slide', 'hinge']),
+      groupAttr,
+      a('pos', 'real(3)', '관절 위치 (body 프레임 기준). free 관절에서는 무시.', '0 0 0'),
+      a('axis', 'real(3)', '회전/이동 축 (hinge, slide). 자동 정규화.', '0 0 1'),
+      a('range', 'real(2)', '관절 범위. hinge는 각도 단위(compiler angle), ball은 최대 회전각 (첫 값은 0).', '0 0'),
+      a('limited', '[false, true, auto]', '범위 제한 사용 여부. auto이면 range 지정 시 활성화.', 'auto', AUTOBOOL),
+      a('actuatorfrclimited', '[false, true, auto]', '관절에 가해지는 액추에이터 힘 합을 제한할지 여부.', 'auto', AUTOBOOL),
+      a('actuatorfrcrange', 'real(2)', '액추에이터 힘 합 범위.', '0 0'),
+      a('actuatorgravcomp', '[false, true]', '중력 보상 힘을 수동력 대신 액추에이터 힘으로 적용할지 여부.', 'false', BOOL),
+      a('ref', 'real', '기준 위치 (qpos0). hinge/slide에만 적용.', '0'),
+      a('springref', 'real', '스프링 평형 위치.', '0'),
+      a('stiffness', 'real', '관절 스프링 강성.', '0'),
+      a('damping', 'real', '관절 감쇠 계수.', '0'),
+      a('springdamper', 'real(2)', '(시간상수, 감쇠비)로 stiffness/damping을 질량 기반 자동 설정.', '0 0'),
+      a('armature', 'real', '로터 관성 등 추가 관성 (수치 안정성 향상).', '0'),
+      a('frictionloss', 'real', '건마찰 손실.', '0'),
+      a('margin', 'real', '범위 제한이 활성화되는 거리 여유.', '0'),
+      solrefAttr('solreflimit', '범위 제한 제약의 solref.'),
+      solimpAttr('solimplimit', '범위 제한 제약의 solimp.'),
+      solrefAttr('solreffriction', '마찰 손실 제약의 solref.'),
+      solimpAttr('solimpfriction', '마찰 손실 제약의 solimp.'),
+      userAttr,
+    ],
+    snippet: '<joint name="elbow" type="hinge" axis="0 1 0" range="-90 90" damping="0.5"/>',
+    docUrl: DOC + 'body-joint',
+  },
+  {
+    name: 'freejoint',
+    parents: ['body'],
+    desc: '6자유도 free 관절을 만드는 축약 요소. joint type="free"와 같지만 default 클래스의 영향을 받지 않는다. worldbody의 직계 자식 body에서만 사용할 수 있다.',
+    attrs: [
+      nameAttr('관절'),
+      groupAttr,
+      a('align', '[false, true, auto]', 'body 프레임을 관성 프레임에 정렬할지 여부. auto는 compiler alignfree를 따른다.', 'auto', AUTOBOOL),
+    ],
+    snippet: '<body name="ball" pos="0 0 1">\n  <freejoint/>\n  <geom type="sphere" size="0.05"/>\n</body>',
+    docUrl: DOC + 'body-freejoint',
+  },
+  {
+    name: 'geom',
+    parents: ['body', 'worldbody', 'frame', 'replicate', 'default'],
+    desc: '기하 형상(geom)을 정의한다. 충돌 검출, 시각화, 질량/관성 계산에 사용되며 plane, sphere, capsule, box, mesh 등 다양한 타입이 있다.',
+    attrs: [
+      nameAttr('geom'),
+      classAttr,
+      a('type', '[plane, hfield, sphere, capsule, ellipsoid, cylinder, box, mesh, sdf]', '형상 타입.', 'sphere', ['plane', 'hfield', 'sphere', 'capsule', 'ellipsoid', 'cylinder', 'box', 'mesh', 'sdf']),
+      a('size', 'real(3)', '형상 크기 (타입별 의미 다름: sphere 반지름, capsule/cylinder 반지름+반길이, box 반길이 3개, plane 반폭 2개+격자 간격).', '0 0 0'),
+      a('fromto', 'real(6)', '두 끝점으로 capsule/cylinder/box/ellipsoid를 정의 (pos, 방향, 길이를 대체).'),
+      ...poseAttrs(),
+      a('contype', 'int', '충돌 비트마스크 (type). 두 geom은 contype & conaffinity가 0이 아닐 때 충돌.', '1'),
+      a('conaffinity', 'int', '충돌 비트마스크 (affinity).', '1'),
+      a('condim', 'int', '접촉 차원: 1(마찰 없음), 3(미끄럼 마찰), 4(+비틀림), 6(+구름).', '3', ['1', '3', '4', '6']),
+      groupAttr,
+      a('priority', 'int', '접촉 파라미터 결정 우선순위. 높은 쪽 geom의 파라미터를 사용.', '0'),
+      materialAttr,
+      rgbaAttr('0.5 0.5 0.5 1'),
+      a('friction', 'real(3)', '마찰 계수 (미끄럼, 비틀림, 구름).', '1 0.005 0.0001'),
+      a('mass', 'real', 'geom 질량. 지정 시 density 대신 사용.'),
+      a('density', 'real', '밀도 (질량 계산용).', '1000'),
+      a('shellinertia', '[false, true]', '관성을 속이 빈 표면(shell)으로 계산할지 여부.', 'false', BOOL),
+      a('solmix', 'real', '두 geom의 solref/solimp 혼합 가중치.', '1'),
+      solrefAttr(),
+      solimpAttr(),
+      a('margin', 'real', '접촉 감지 거리 여유.', '0'),
+      a('gap', 'real', 'margin 내에서 접촉이 실제로 활성화되지 않는 거리.', '0'),
+      a('mesh', 'string', 'type="mesh"일 때 사용할 mesh 에셋.'),
+      a('hfield', 'string', 'type="hfield"일 때 사용할 hfield 에셋.'),
+      a('fitscale', 'real', '메시에 원시 도형을 맞출 때 크기 배율.', '1'),
+      a('fluidshape', '[none, ellipsoid]', '유체 상호작용 모델. ellipsoid이면 고급 유체 모델 사용.', 'none', ['none', 'ellipsoid']),
+      a('fluidcoef', 'real(5)', '타원체 유체 모델 계수 (blunt drag, slender drag, angular drag, Kutta lift, Magnus lift).', '0.5 0.25 1.5 1.0 1.0'),
+      userAttr,
+    ],
+    snippet: '<geom name="floor" type="plane" size="5 5 0.1" material="grid"/>\n<geom type="capsule" fromto="0 0 0 0 0 0.4" size="0.05" rgba="0.2 0.6 0.9 1"/>',
+    docUrl: DOC + 'body-geom',
+  },
+  {
+    name: 'site',
+    parents: ['body', 'worldbody', 'frame', 'replicate', 'default'],
+    desc: '충돌/질량이 없는 위치 표식. 센서 부착점, 텐던 경로점, 액추에이터 작용점, 엔드이펙터 프레임 등으로 사용된다.',
+    attrs: [
+      nameAttr('site'),
+      classAttr,
+      a('type', '[sphere, capsule, ellipsoid, cylinder, box]', '시각화 형상 타입.', 'sphere', ['sphere', 'capsule', 'ellipsoid', 'cylinder', 'box']),
+      groupAttr,
+      materialAttr,
+      rgbaAttr('0.5 0.5 0.5 1'),
+      a('size', 'real(3)', '형상 크기 (geom size와 같은 의미).', '0.005 0.005 0.005'),
+      a('fromto', 'real(6)', '두 끝점으로 capsule/cylinder/box/ellipsoid 정의.'),
+      ...poseAttrs(),
+      userAttr,
+    ],
+    snippet: '<site name="ee" pos="0 0 0.2" size="0.01" rgba="1 0 0 1"/>',
+    docUrl: DOC + 'body-site',
+  },
+  {
+    name: 'camera',
+    parents: ['body', 'worldbody', 'frame', 'replicate', 'default'],
+    desc: '고정/추적 카메라를 정의한다. 카메라는 자신의 -Z 방향을 바라보며 +Y가 위쪽이다.',
+    attrs: [
+      nameAttr('카메라'),
+      classAttr,
+      a('mode', '[fixed, track, trackcom, targetbody, targetbodycom]', '카메라 추적 모드.', 'fixed', ['fixed', 'track', 'trackcom', 'targetbody', 'targetbodycom']),
+      a('target', 'string', 'targetbody/targetbodycom 모드에서 바라볼 body 이름.'),
+      a('orthographic', '[false, true]', '직교 투영 사용 여부.', 'false', BOOL),
+      a('fovy', 'real', '수직 시야각(도). 직교 투영에서는 시야 높이(길이).', '45'),
+      a('ipd', 'real', '입체 렌더링 눈 사이 거리.', '0.068'),
+      a('resolution', 'int(2)', '센서 해상도 (px). 외부 렌더러용.', '1 1'),
+      a('focal', 'real(2)', '초점 거리 (길이 단위). 지정 시 sensorsize와 함께 fovy를 대체.'),
+      a('focalpixel', 'int(2)', '초점 거리 (픽셀 단위).'),
+      a('principal', 'real(2)', '주점 오프셋 (길이 단위).'),
+      a('sensorsize', 'real(2)', '이미지 센서 크기 (길이 단위).'),
+      ...poseAttrs(),
+      userAttr,
+    ],
+    snippet: '<camera name="front" pos="2 0 1" xyaxes="0 1 0 -0.4 0 1" mode="fixed"/>',
+    docUrl: DOC + 'body-camera',
+  },
+  {
+    name: 'light',
+    parents: ['body', 'worldbody', 'frame', 'replicate', 'default'],
+    desc: '조명을 정의한다. 기본은 스포트라이트이며 dir 방향을 비춘다. OpenGL 제약으로 최대 8개까지 렌더링된다.',
+    attrs: [
+      nameAttr('조명'),
+      classAttr,
+      a('mode', '[fixed, track, trackcom, targetbody, targetbodycom]', '조명 추적 모드 (camera와 동일).', 'fixed', ['fixed', 'track', 'trackcom', 'targetbody', 'targetbodycom']),
+      a('target', 'string', 'targetbody 모드에서 비출 body 이름.'),
+      a('type', '[spot, directional, point, image]', '조명 타입 (최신 버전). 구버전에서는 directional 속성 사용.', 'spot', ['spot', 'directional', 'point', 'image']),
+      a('directional', '[false, true]', 'true이면 방향성 조명 (구버전 속성).', 'false', BOOL),
+      a('castshadow', '[false, true]', '그림자 생성 여부.', 'true', BOOL),
+      a('active', '[false, true]', '조명 켜짐 여부.', 'true', BOOL),
+      a('pos', 'real(3)', '조명 위치.', '0 0 0'),
+      a('dir', 'real(3)', '조명 방향.', '0 0 -1'),
+      a('attenuation', 'real(3)', '거리 감쇠 계수 (상수, 1차, 2차).', '1 0 0'),
+      a('cutoff', 'real', '스포트라이트 컷오프 각도(도).', '45'),
+      a('exponent', 'real', '스포트라이트 집중도.', '10'),
+      a('ambient', 'real(3)', '주변광 색.', '0 0 0'),
+      a('diffuse', 'real(3)', '확산광 색.', '0.7 0.7 0.7'),
+      a('specular', 'real(3)', '반사광 색.', '0.3 0.3 0.3'),
+      a('bulbradius', 'real', '광원 반지름 (소프트 섀도).', '0.02'),
+    ],
+    snippet: '<light name="top" pos="0 0 3" dir="0 0 -1" diffuse="0.8 0.8 0.8" castshadow="true"/>',
+    docUrl: DOC + 'body-light',
+  },
+  {
+    name: 'frame',
+    parents: BODY_PARENTS,
+    desc: '자식 요소들에 좌표 변환과 childclass를 일괄 적용하는 가상 프레임. 컴파일 시 제거되며 자식들의 pos/quat에 변환이 합쳐진다.',
+    attrs: [
+      nameAttr('프레임'),
+      a('childclass', 'string', '자식 요소에 적용할 default 클래스.'),
+      ...poseAttrs(),
+    ],
+    snippet: '<frame pos="0 0 1" euler="0 0 45">\n  <geom type="box" size="0.1 0.1 0.1"/>\n</frame>',
+    docUrl: DOC + 'body-frame',
+  },
+  {
+    name: 'replicate',
+    parents: BODY_PARENTS,
+    desc: '자식 요소를 count번 반복 복제한다. 각 복제본은 offset 이동과 euler 회전이 누적 적용되며, 이름에는 sep와 인덱스 접미사가 붙는다.',
+    attrs: [
+      a('count', 'int', '복제 개수 (필수).'),
+      a('sep', 'string', '복제본 이름 접미사 구분자.', ''),
+      a('offset', 'real(3)', '복제본 간 위치 이동량.', '0 0 0'),
+      a('euler', 'real(3)', '복제본 간 회전량 (오일러 각).', '0 0 0'),
+    ],
+    snippet: '<replicate count="8" euler="0 0 45">\n  <geom type="box" pos="0.5 0 0" size="0.05 0.05 0.05"/>\n</replicate>',
+    docUrl: DOC + 'replicate',
+  },
+  {
+    name: 'flexcomp',
+    parents: ['body', 'worldbody'],
+    desc: '변형체(flex)를 절차적으로 생성하는 매크로. 격자, 박스, 메시 등으로부터 점 body와 flex 요소를 만들어 천, 소프트바디, 로프 등을 모델링한다.',
+    attrs: [
+      nameAttr('flexcomp (필수, 생성 요소 접두사)'),
+      a('type', '[grid, box, cylinder, ellipsoid, square, disc, circle, mesh, gmsh, direct]', '생성 방식.', 'grid', ['grid', 'box', 'cylinder', 'ellipsoid', 'square', 'disc', 'circle', 'mesh', 'gmsh', 'direct']),
+      a('dim', 'int', 'flex 차원 (1: 선, 2: 면, 3: 체적).', '2', ['1', '2', '3']),
+      a('count', 'int(3)', 'grid/box 등에서 각 축 점 개수.', '10 10 1'),
+      a('spacing', 'real(3)', '점 간 간격.', '0.02 0.02 0.02'),
+      a('radius', 'real', 'flex 요소의 충돌 반지름.', '0.005'),
+      a('rigid', '[false, true]', 'true이면 모든 점을 부모 body에 고정 (강체).', 'false', BOOL),
+      a('mass', 'real', '전체 질량 (점들에 분배).', '1'),
+      a('inertiabox', 'real', '점 body의 관성 박스 크기.', '0.005'),
+      a('file', 'string', 'mesh/gmsh 타입의 파일.'),
+      a('scale', 'real(3)', '생성 좌표 스케일.', '1 1 1'),
+      ...poseAttrs(),
+      materialAttr,
+      rgbaAttr('0.5 0.5 0.5 1'),
+      groupAttr,
+    ],
+    snippet: '<flexcomp name="cloth" type="grid" dim="2" count="9 9 1" spacing="0.05 0.05 0.05" radius="0.01" mass="0.5">\n  <edge equality="true"/>\n</flexcomp>',
+    docUrl: DOC + 'body-flexcomp',
+  },
+
+  // ----- contact -----
+  {
+    name: 'contact',
+    parents: ['mujoco'],
+    desc: '명시적 접촉 쌍(pair)과 접촉 제외(exclude)를 정의하는 컨테이너.',
+    attrs: [],
+    snippet: '<contact>\n  <exclude body1="upper_arm" body2="forearm"/>\n  <pair geom1="foot" geom2="floor" friction="1 1 0.005 0.0001 0.0001"/>\n</contact>',
+    docUrl: DOC + 'contact',
+  },
+  {
+    name: 'pair',
+    parents: ['contact', 'default'],
+    desc: '두 geom 간의 접촉을 명시적으로 지정한다. contype/conaffinity 필터링을 거치지 않으며 접촉 파라미터를 직접 설정할 수 있다.',
+    attrs: [
+      nameAttr('접촉 쌍'),
+      classAttr,
+      a('geom1', 'string', '첫 번째 geom (필수).'),
+      a('geom2', 'string', '두 번째 geom (필수).'),
+      a('condim', 'int', '접촉 차원.', '3', ['1', '3', '4', '6']),
+      a('friction', 'real(5)', '마찰 계수 (미끄럼1, 미끄럼2, 비틀림, 구름1, 구름2).', '1 1 0.005 0.0001 0.0001'),
+      solrefAttr(),
+      solrefAttr('solreffriction', '마찰 차원의 solref. 0 0이면 solref 사용.'),
+      solimpAttr(),
+      a('margin', 'real', '접촉 감지 거리 여유.', '0'),
+      a('gap', 'real', '접촉 비활성 거리.', '0'),
+    ],
+    snippet: '<pair geom1="left_foot" geom2="floor" condim="6"/>',
+    docUrl: DOC + 'contact-pair',
+  },
+  {
+    name: 'exclude',
+    parents: ['contact'],
+    desc: '두 body 사이의 모든 geom 접촉을 제외한다.',
+    attrs: [
+      nameAttr('제외 규칙'),
+      a('body1', 'string', '첫 번째 body (필수).'),
+      a('body2', 'string', '두 번째 body (필수).'),
+    ],
+    snippet: '<exclude body1="link1" body2="link2"/>',
+    docUrl: DOC + 'contact-exclude',
+  },
+
+  // ----- equality -----
+  {
+    name: 'equality',
+    parents: ['mujoco'],
+    desc: '등식 제약(connect, weld, joint, tendon, flex)의 컨테이너. 폐쇄 루프 기구나 관절 커플링 등에 사용된다.',
+    attrs: [],
+    snippet: '<equality>\n  <weld body1="gripper" body2="object"/>\n  <joint joint1="finger1" joint2="finger2" polycoef="0 1 0 0 0"/>\n</equality>',
+    docUrl: DOC + 'equality',
+  },
+  {
+    name: 'connect',
+    parents: ['equality', 'default'],
+    desc: '두 body를 한 점에서 연결하는 볼 조인트형 제약 (3 자유도 구속). body 또는 site로 지정한다.',
+    attrs: [
+      nameAttr('제약'),
+      classAttr,
+      a('active', '[false, true]', '초기 활성 여부 (런타임에 eq_active로 변경 가능).', 'true', BOOL),
+      a('body1', 'string', '첫 번째 body.'),
+      a('body2', 'string', '두 번째 body (생략 시 world).'),
+      a('anchor', 'real(3)', 'body1 프레임 기준 연결점 (body 지정 시 필수).'),
+      a('site1', 'string', '첫 번째 site (site 지정 방식).'),
+      a('site2', 'string', '두 번째 site.'),
+      solrefAttr(),
+      solimpAttr(),
+    ],
+    snippet: '<connect body1="link3" body2="link1" anchor="0 0 0.5"/>',
+    docUrl: DOC + 'equality-connect',
+  },
+  {
+    name: 'weld',
+    parents: ['equality', 'default'],
+    desc: '두 body의 상대 위치와 방향을 고정하는 용접 제약 (6 자유도 구속).',
+    attrs: [
+      nameAttr('제약'),
+      classAttr,
+      a('active', '[false, true]', '초기 활성 여부.', 'true', BOOL),
+      a('body1', 'string', '첫 번째 body.'),
+      a('body2', 'string', '두 번째 body (생략 시 world).'),
+      a('site1', 'string', '첫 번째 site (site 지정 방식).'),
+      a('site2', 'string', '두 번째 site.'),
+      a('relpose', 'real(7)', 'body2 기준 body1의 상대 자세 (pos 3 + quat 4). 기본값이면 초기 상대 자세 사용.', '0 1 0 0 0 0 0'),
+      a('anchor', 'real(3)', 'body2 프레임 기준 제약 점.', '0 0 0'),
+      a('torquescale', 'real', '회전 제약 대 병진 제약의 가중치.', '1'),
+      solrefAttr(),
+      solimpAttr(),
+    ],
+    snippet: '<weld body1="hand" body2="cup" solref="0.01 1"/>',
+    docUrl: DOC + 'equality-weld',
+  },
+  {
+    name: 'joint',
+    parents: ['equality'],
+    desc: '두 관절 위치를 다항식으로 커플링하는 등식 제약: y - y0 = a0 + a1(x - x0) + a2(x - x0)^2 + ... (y=joint1, x=joint2). joint2 생략 시 joint1을 상수로 고정한다.',
+    attrs: [
+      nameAttr('제약'),
+      classAttr,
+      a('active', '[false, true]', '초기 활성 여부.', 'true', BOOL),
+      a('joint1', 'string', '첫 번째 관절 (필수, hinge/slide).'),
+      a('joint2', 'string', '두 번째 관절.'),
+      a('polycoef', 'real(5)', '4차 다항식 계수 a0..a4.', '0 1 0 0 0'),
+      solrefAttr(),
+      solimpAttr(),
+    ],
+    snippet: '<joint joint1="finger_left" joint2="finger_right" polycoef="0 -1 0 0 0"/>',
+    docUrl: DOC + 'equality-joint',
+  },
+  {
+    name: 'tendon',
+    parents: ['equality'],
+    desc: '두 텐던 길이를 다항식으로 커플링하는 등식 제약. tendon2 생략 시 tendon1 길이를 상수로 고정한다.',
+    attrs: [
+      nameAttr('제약'),
+      classAttr,
+      a('active', '[false, true]', '초기 활성 여부.', 'true', BOOL),
+      a('tendon1', 'string', '첫 번째 텐던 (필수).'),
+      a('tendon2', 'string', '두 번째 텐던.'),
+      a('polycoef', 'real(5)', '4차 다항식 계수 a0..a4.', '0 1 0 0 0'),
+      solrefAttr(),
+      solimpAttr(),
+    ],
+    snippet: '<tendon tendon1="cable_a" tendon2="cable_b"/>',
+    docUrl: DOC + 'equality-tendon',
+  },
+
+  // ----- tendon -----
+  {
+    name: 'tendon',
+    parents: ['mujoco'],
+    desc: '텐던(spatial, fixed)의 컨테이너. 텐던은 길이를 가진 요소로 제한, 스프링, 액추에이터 전달 등에 사용된다.',
+    attrs: [],
+    snippet: '<tendon>\n  <fixed name="coupling">\n    <joint joint="j1" coef="1"/>\n    <joint joint="j2" coef="-1"/>\n  </fixed>\n</tendon>',
+    docUrl: DOC + 'tendon',
+  },
+  {
+    name: 'spatial',
+    parents: ['tendon', 'default'],
+    desc: '공간 텐던. site 사이를 잇는 최단 경로로, geom(구/원통)을 감아 돌 수 있고 pulley로 분기할 수 있다. 근육/케이블 모델링에 사용된다.',
+    attrs: [
+      ...tendonCommon,
+      a('width', 'real', '렌더링 두께.', '0.003'),
+      materialAttr,
+      rgbaAttr('0.5 0.5 0.5 1'),
+    ],
+    snippet: '<spatial name="cable" width="0.005">\n  <site site="s1"/>\n  <geom geom="pulley_cyl" sidesite="side"/>\n  <site site="s2"/>\n</spatial>',
+    docUrl: DOC + 'tendon-spatial',
+  },
+  {
+    name: 'site',
+    parents: ['spatial'],
+    desc: '공간 텐던이 지나가는 경로점(site)을 지정한다. 경로는 최소 두 개의 site로 시작하고 끝나야 한다.',
+    attrs: [a('site', 'string', '경로점 site 이름 (필수).')],
+    snippet: '<site site="origin"/>',
+    docUrl: DOC + 'tendon-spatial-site',
+  },
+  {
+    name: 'geom',
+    parents: ['spatial'],
+    desc: '공간 텐던이 감아 돌 wrapping geom을 지정한다. sphere 또는 cylinder만 가능하며 반드시 두 site 사이에 위치해야 한다.',
+    attrs: [
+      a('geom', 'string', 'wrapping 대상 geom 이름 (필수, sphere/cylinder).'),
+      a('sidesite', 'string', '감는 방향을 결정하는 side site 이름.'),
+    ],
+    snippet: '<geom geom="wrap_cyl" sidesite="wrap_side"/>',
+    docUrl: DOC + 'tendon-spatial-geom',
+  },
+  {
+    name: 'pulley',
+    parents: ['spatial'],
+    desc: '공간 텐던 경로를 분기한다. 이후 분기의 길이는 divisor로 나뉘어 전체 길이에 더해진다.',
+    attrs: [a('divisor', 'real', '분기 길이 나눗셈 계수 (필수).')],
+    snippet: '<pulley divisor="2"/>',
+    docUrl: DOC + 'tendon-spatial-pulley',
+  },
+  {
+    name: 'fixed',
+    parents: ['tendon', 'default'],
+    desc: '고정 텐던. 관절 위치의 선형 결합(길이 = Σ coef·qpos)으로 정의되며, 관절 커플링이나 차동 구동에 사용된다.',
+    attrs: [...tendonCommon],
+    snippet: '<fixed name="diff">\n  <joint joint="left" coef="0.5"/>\n  <joint joint="right" coef="0.5"/>\n</fixed>',
+    docUrl: DOC + 'tendon-fixed',
+  },
+  {
+    name: 'joint',
+    parents: ['fixed'],
+    desc: '고정 텐던에 포함될 관절과 계수를 지정한다 (hinge/slide만 가능).',
+    attrs: [
+      a('joint', 'string', '관절 이름 (필수).'),
+      a('coef', 'real', '선형 결합 계수 (필수).'),
+    ],
+    snippet: '<joint joint="j1" coef="1"/>',
+    docUrl: DOC + 'tendon-fixed-joint',
+  },
+
+  // ----- actuator -----
+  {
+    name: 'actuator',
+    parents: ['mujoco'],
+    desc: '액추에이터의 컨테이너. 각 액추에이터는 전달(transmission), 활성 동역학, 이득/바이어스 모델로 구성되며 mjData.ctrl로 제어된다.',
+    attrs: [],
+    snippet: '<actuator>\n  <motor joint="j1" gear="100" ctrlrange="-1 1"/>\n  <position joint="j2" kp="50" ctrlrange="-1.57 1.57"/>\n</actuator>',
+    docUrl: DOC + 'actuator',
+  },
+  actuatorEl(
+    'general',
+    '범용 액추에이터. dyntype/gaintype/biastype과 각 파라미터로 모든 액추에이터 모델을 직접 구성할 수 있다. 다른 액추에이터 요소는 모두 이것의 축약형이다.',
+    [
+      a('dyntype', '[none, integrator, filter, filterexact, muscle, user]', '활성 동역학 타입.', 'none', ['none', 'integrator', 'filter', 'filterexact', 'muscle', 'user']),
+      a('gaintype', '[fixed, affine, muscle, user]', '이득 타입.', 'fixed', ['fixed', 'affine', 'muscle', 'user']),
+      a('biastype', '[none, affine, muscle, user]', '바이어스 타입.', 'none', ['none', 'affine', 'muscle', 'user']),
+      a('dynprm', 'real(10)', '활성 동역학 파라미터.', '1 0 0 0 0 0 0 0 0 0'),
+      a('gainprm', 'real(10)', '이득 파라미터.', '1 0 0 0 0 0 0 0 0 0'),
+      a('biasprm', 'real(10)', '바이어스 파라미터.', '0 0 0 0 0 0 0 0 0 0'),
+      a('actdim', 'int', '활성 상태 차원. -1이면 dyntype으로 결정.', '-1'),
+    ],
+    '<general joint="j1" gaintype="fixed" biastype="affine" gainprm="100" biasprm="0 -100 -10"/>',
+  ),
+  actuatorEl(
+    'motor',
+    '직접 구동 모터. 힘(토크) = gear × ctrl 으로 제어 입력에 비례하는 힘을 가한다.',
+    [],
+    '<motor name="m1" joint="j1" gear="50" ctrlrange="-1 1"/>',
+  ),
+  actuatorEl(
+    'position',
+    '위치 서보 (PD 제어). 힘 = kp·(ctrl - q) - kv·q̇. ctrl은 목표 위치이다.',
+    [
+      a('kp', 'real', '위치 이득.', '1'),
+      a('kv', 'real', '속도(감쇠) 이득.', '0'),
+      a('dampratio', 'real', '감쇠비로 kv를 지정 (kv와 동시 사용 불가). 1이면 임계감쇠.', '0'),
+      a('timeconst', 'real', '양수이면 1차 필터 활성 동역학 시간 상수.', '0'),
+      a('inheritrange', 'real', '양수이면 관절/텐던 range를 이 배율로 ctrlrange에 상속.', '0'),
+    ],
+    '<position joint="j1" kp="100" dampratio="1" ctrlrange="-1.57 1.57"/>',
+  ),
+  actuatorEl(
+    'velocity',
+    '속도 서보. 힘 = kv·(ctrl - q̇). ctrl은 목표 속도이다.',
+    [a('kv', 'real', '속도 이득.', '1')],
+    '<velocity joint="wheel" kv="10" ctrlrange="-5 5"/>',
+  ),
+  actuatorEl(
+    'intvelocity',
+    '적분 속도 서보. 활성 상태가 ctrl(속도)을 적분한 목표 위치가 되고, 그 위치를 kp로 추종한다. actrange 지정이 필요하다.',
+    [
+      a('kp', 'real', '위치 이득.', '1'),
+      a('kv', 'real', '속도(감쇠) 이득.', '0'),
+      a('dampratio', 'real', '감쇠비로 kv 지정.', '0'),
+      a('inheritrange', 'real', '양수이면 관절 range를 actrange로 상속.', '0'),
+    ],
+    '<intvelocity joint="j1" kp="50" actrange="-1.57 1.57" ctrlrange="-1 1"/>',
+  ),
+  actuatorEl(
+    'damper',
+    '능동 감쇠기. 힘 = -kv·ctrl·q̇ 으로 ctrl에 비례하는 감쇠를 가한다. ctrlrange는 음수가 아니어야 하며 지정이 필요하다.',
+    [a('kv', 'real', '감쇠 이득.', '0')],
+    '<damper joint="j1" kv="1" ctrlrange="0 1"/>',
+  ),
+  actuatorEl(
+    'cylinder',
+    '공압/유압 실린더 모델. 1차 필터 활성 동역학으로 압력을 만들고 면적을 곱해 힘을 생성한다.',
+    [
+      a('timeconst', 'real', '활성 동역학 시간 상수.', '1'),
+      a('area', 'real', '실린더 단면적.', '1'),
+      a('diameter', 'real', '실린더 지름 (지정 시 area 대체).'),
+      a('bias', 'real(3)', '바이어스 파라미터.', '0 0 0'),
+    ],
+    '<cylinder tendon="t1" area="0.01" timeconst="0.1" ctrlrange="0 1"/>',
+  ),
+  actuatorEl(
+    'muscle',
+    '근육 모델. 활성화 동역학과 힘-길이, 힘-속도 곡선을 사용한다. 주로 텐던에 연결하며 lengthrange는 컴파일 시 자동 계산될 수 있다.',
+    [
+      a('timeconst', 'real(2)', '활성화/비활성화 시간 상수.', '0.01 0.04'),
+      a('tausmooth', 'real', '활성화 시간 상수 전환 평활 폭.', '0'),
+      a('range', 'real(2)', '정규화된 근육 길이 작동 범위.', '0.75 1.05'),
+      a('force', 'real', '최대 등척성 힘. 음수이면 scale로 자동 계산.', '-1'),
+      a('scale', 'real', 'force 자동 계산 시 배율.', '200'),
+      a('lmin', 'real', '힘-길이 곡선의 최소 길이.', '0.5'),
+      a('lmax', 'real', '힘-길이 곡선의 최대 길이.', '1.6'),
+      a('vmax', 'real', '최대 수축 속도 (L0/s).', '1.5'),
+      a('fpmax', 'real', '수동(passive) 힘 최대값 (lmax에서, 등척성 힘 대비).', '1.3'),
+      a('fvmax', 'real', '신장 시 힘-속도 곡선 포화값.', '1.2'),
+    ],
+    '<muscle name="biceps" tendon="biceps_t" ctrlrange="0 1"/>',
+  ),
+  actuatorEl(
+    'adhesion',
+    '흡착 액추에이터. body의 geom과 접촉한 상대에 법선 방향 인력을 가한다. body 전달을 사용하며 ctrlrange 지정이 필요하다.',
+    [a('gain', 'real', '인력 이득 (힘 = gain × ctrl).', '1')],
+    '<adhesion name="suction" body="gripper_pad" gain="50" ctrlrange="0 1"/>',
+  ),
+
+  // ----- sensor -----
+  {
+    name: 'sensor',
+    parents: ['mujoco'],
+    desc: '센서의 컨테이너. 센서 출력은 mjData.sensordata에 순서대로 저장된다.',
+    attrs: [],
+    snippet: '<sensor>\n  <jointpos joint="j1"/>\n  <accelerometer site="imu"/>\n  <gyro site="imu"/>\n</sensor>',
+    docUrl: DOC + 'sensor',
+  },
+  {
+    name: 'touch',
+    parents: ['sensor'],
+    desc: '접촉 센서. site 영역(볼륨) 안의 접촉점에서 법선 힘의 합을 출력한다 (스칼라, 음수 아님).',
+    attrs: [...sensorCommon, a('site', 'string', '감지 영역을 정의하는 site (필수).')],
+    snippet: '<touch name="foot_touch" site="foot_site"/>',
+    docUrl: DOC + 'sensor-touch',
+  },
+  siteSensor('accelerometer', '3축 가속도계. site 프레임에서 선가속도(중력 반작용 포함)를 출력한다.'),
+  siteSensor('velocimeter', '3축 속도계. site 프레임에서 선속도를 출력한다.'),
+  siteSensor('gyro', '3축 자이로스코프. site 프레임에서 각속도를 출력한다.'),
+  siteSensor('force', '3축 힘 센서. site가 속한 body와 부모 사이에 전달되는 힘을 site 프레임으로 출력한다.'),
+  siteSensor('torque', '3축 토크 센서. site가 속한 body와 부모 사이에 전달되는 토크를 site 프레임으로 출력한다.'),
+  siteSensor('magnetometer', '3축 자력계. option magnetic 전역 자기장을 site 프레임으로 출력한다.'),
+  siteSensor('rangefinder', '거리 센서. site의 +Z 방향 광선이 처음 닿는 geom까지의 거리를 출력한다 (없으면 -1).'),
+  refSensor('jointpos', 'joint', '관절 이름 (필수, hinge/slide).', '관절 위치 센서. hinge/slide 관절의 위치(qpos)를 출력한다.'),
+  refSensor('jointvel', 'joint', '관절 이름 (필수, hinge/slide).', '관절 속도 센서. hinge/slide 관절의 속도(qvel)를 출력한다.'),
+  refSensor('tendonpos', 'tendon', '텐던 이름 (필수).', '텐던 길이 센서.'),
+  refSensor('tendonvel', 'tendon', '텐던 이름 (필수).', '텐던 길이 변화 속도 센서.'),
+  refSensor('actuatorpos', 'actuator', '액추에이터 이름 (필수).', '액추에이터 길이(전달 위치) 센서.'),
+  refSensor('actuatorvel', 'actuator', '액추에이터 이름 (필수).', '액추에이터 속도 센서.'),
+  refSensor('actuatorfrc', 'actuator', '액추에이터 이름 (필수).', '액추에이터가 생성하는 스칼라 힘(actuator_force) 센서.'),
+  refSensor('jointactuatorfrc', 'joint', '관절 이름 (필수, hinge/slide).', '관절에 작용하는 모든 액추에이터 힘의 합(qfrc_actuator) 센서.'),
+  frameSensor('framepos', '객체 프레임의 3D 위치. reftype/refname 지정 시 해당 프레임 기준으로 출력한다.'),
+  frameSensor('framequat', '객체 프레임의 방향 쿼터니언(4).'),
+  frameSensor('framexaxis', '객체 프레임의 X축 방향 벡터 (framezaxis, frameyaxis도 있음).'),
+  frameSensor('framelinvel', '객체 프레임의 선속도.'),
+  frameSensor('frameangvel', '객체 프레임의 각속도.'),
+  frameSensor('framelinacc', '객체 프레임의 선가속도 (월드 기준).', false),
+  frameSensor('frameangacc', '객체 프레임의 각가속도 (월드 기준).', false),
+  refSensor('subtreecom', 'body', 'body 이름 (필수).', 'body를 루트로 하는 서브트리의 질량중심 위치 (월드 기준).'),
+  refSensor('subtreelinvel', 'body', 'body 이름 (필수).', '서브트리 질량중심의 선속도.'),
+  {
+    name: 'clock',
+    parents: ['sensor'],
+    desc: '시뮬레이션 시간(mjData.time)을 출력하는 센서.',
+    attrs: [...sensorCommon],
+    snippet: '<clock name="t"/>',
+    docUrl: DOC + 'sensor-clock',
+  },
+  {
+    name: 'user',
+    parents: ['sensor'],
+    desc: '사용자 정의 센서. 값은 mjcb_sensor 콜백에서 계산되며 차원과 계산 단계를 지정해야 한다.',
+    attrs: [
+      ...sensorCommon,
+      a('objtype', 'string', '연결 객체 타입 (body, joint, geom, site 등). 정보용.'),
+      a('objname', 'string', '연결 객체 이름.'),
+      a('datatype', '[real, positive, axis, quaternion]', '출력 데이터 타입.', 'real', ['real', 'positive', 'axis', 'quaternion']),
+      a('needstage', '[pos, vel, acc]', '계산에 필요한 파이프라인 단계.', 'acc', ['pos', 'vel', 'acc']),
+      a('dim', 'int', '센서 출력 차원 (필수).'),
+    ],
+    snippet: '<user name="custom" dim="3" needstage="pos"/>',
+    docUrl: DOC + 'sensor-user',
+  },
+
+  // ----- keyframe -----
+  {
+    name: 'keyframe',
+    parents: ['mujoco'],
+    desc: '키프레임(key)의 컨테이너. 시뮬레이션 상태 스냅샷을 저장하여 mj_resetDataKeyframe 등으로 불러올 수 있다.',
+    attrs: [],
+    snippet: '<keyframe>\n  <key name="home" qpos="0 0 1 1 0 0 0" ctrl="0 0"/>\n</keyframe>',
+    docUrl: DOC + 'keyframe',
+  },
+  {
+    name: 'key',
+    parents: ['keyframe'],
+    desc: '하나의 키프레임 상태. 생략한 필드는 기본값(qpos0, 0 등)을 사용한다.',
+    attrs: [
+      nameAttr('키프레임'),
+      a('time', 'real', '시뮬레이션 시간.', '0'),
+      a('qpos', 'real(nq)', '관절 위치. 생략 시 qpos0.'),
+      a('qvel', 'real(nv)', '관절 속도.'),
+      a('act', 'real(na)', '액추에이터 활성 상태.'),
+      a('mpos', 'real(3*nmocap)', 'mocap body 위치.'),
+      a('mquat', 'real(4*nmocap)', 'mocap body 방향.'),
+      a('ctrl', 'real(nu)', '제어 입력.'),
+    ],
+    snippet: '<key name="init" qpos="0 0.5 -1.0" qvel="0 0 0"/>',
+    docUrl: DOC + 'keyframe-key',
+  },
+
+  // ----- include / custom -----
+  {
+    name: 'include',
+    parents: ['mujoco', 'worldbody', 'body', 'default', 'asset', 'actuator', 'sensor', 'contact', 'equality', 'tendon', 'keyframe'],
+    desc: '다른 XML 파일의 내용을 이 위치에 삽입한다. 포함되는 파일은 <mujoco> 루트를 가져야 하며 그 자식들이 삽입된다. 각 파일은 한 번만 포함될 수 있다.',
+    attrs: [a('file', 'string', '포함할 XML 파일 경로 (필수, 메인 파일 기준 상대 경로).')],
+    snippet: '<include file="robot_assets.xml"/>',
+    docUrl: DOC + 'include',
+  },
+  {
+    name: 'custom',
+    parents: ['mujoco'],
+    desc: '사용자 정의 숫자/텍스트 데이터(numeric, text, tuple)의 컨테이너. 플러그인이나 사용자 코드에서 mjModel을 통해 읽을 수 있다.',
+    attrs: [],
+    snippet: '<custom>\n  <numeric name="gains" data="1 2 3"/>\n  <text name="note" data="hello"/>\n</custom>',
+    docUrl: DOC + 'custom',
+  },
+  {
+    name: 'numeric',
+    parents: ['custom'],
+    desc: '사용자 정의 실수 배열. mjModel.numeric_data에 저장된다.',
+    attrs: [
+      a('name', 'string', '이름 (필수).'),
+      a('size', 'int', '배열 크기. data보다 크면 0으로 채운다.'),
+      a('data', 'real(size)', '실수 데이터.', '0 0 ...'),
+    ],
+    snippet: '<numeric name="pid" data="10 0.1 1"/>',
+    docUrl: DOC + 'custom-numeric',
+  },
+  {
+    name: 'text',
+    parents: ['custom'],
+    desc: '사용자 정의 문자열. mjModel.text_data에 저장된다.',
+    attrs: [
+      a('name', 'string', '이름 (필수).'),
+      a('data', 'string', '문자열 데이터 (필수).'),
+    ],
+    snippet: '<text name="author" data="MuJoCo Studio"/>',
+    docUrl: DOC + 'custom-text',
+  },
+];
+
+/**
+ * 태그 이름(및 선택적으로 부모 태그)으로 요소 레퍼런스를 찾는다.
+ * 같은 태그가 여러 문맥에 있으면(예: joint in body / equality / fixed) parent로 구분하며,
+ * 일치하는 parent가 없으면 첫 번째 항목을 반환한다.
+ */
+export function findElement(name: string, parent?: string): MjcfElement | undefined {
+  const matches = MJCF_ELEMENTS.filter((e) => e.name === name);
+  if (matches.length === 0) return undefined;
+  if (parent) {
+    const byParent = matches.find((e) => e.parents.includes(parent));
+    if (byParent) return byParent;
+  }
+  return matches[0];
+}

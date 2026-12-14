@@ -1,0 +1,1658 @@
+// Built-in asset library for MuJoCo Studio.
+// All models are original, fully self-contained MJCF (primitive geoms, builtin textures, inline meshes only).
+// Validate with: node tools/validate-assets.mjs
+
+export type AssetCategory = 'basic' | 'mechanism' | 'robot' | 'physics' | 'environment';
+
+export interface BuiltinAsset {
+  id: string;
+  name: string;
+  nameEn: string;
+  category: AssetCategory;
+  description: string;
+  tags: string[];
+  features: string[];
+  xml: string;
+}
+
+export const ASSET_CATEGORIES: { id: AssetCategory; label: string; desc: string }[] = [
+  { id: 'basic', label: '기초 도형', desc: '기본 geom 유형, 마찰, 반발, 재질을 보여주는 입문용 장면' },
+  { id: 'mechanism', label: '기구/메커니즘', desc: '진자, 링크 기구, 기어, 스프링, 도르래 등 고전 역학 메커니즘' },
+  { id: 'robot', label: '로봇', desc: '로봇 팔, 그리퍼, 이동 로봇, 보행 로봇' },
+  { id: 'physics', label: '물리 현상', desc: '도미노, 적층, 로프, 천, 유체 저항, 자이로 효과 등 물리 데모' },
+  { id: 'environment', label: '환경/지형', desc: '높이맵 지형, 장애물 코스, 실내 장면' },
+];
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+/** format a number compactly for XML */
+function f(x: number): string {
+  const r = Math.round(x * 10000) / 10000;
+  return (Object.is(r, -0) ? 0 : r).toString();
+}
+
+/** deterministic pseudo-random generator (so the XML is stable) */
+function rng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/** quaternion for yaw (about z) followed by local pitch (about y) */
+function quatYawPitch(yaw: number, pitch: number): string {
+  const a = Math.cos(yaw / 2), b = Math.sin(yaw / 2);
+  const c = Math.cos(pitch / 2), d = Math.sin(pitch / 2);
+  return `${f(a * c)} ${f(-b * d)} ${f(a * d)} ${f(b * c)}`;
+}
+
+interface SceneOpts {
+  model: string;
+  timestep?: number;
+  option?: string;
+  optionBody?: string;
+  compiler?: string;
+  size?: string;
+  defaults?: string;
+  assets?: string;
+  world: string;
+  after?: string;
+  center?: string;
+  extent?: number;
+  floorSize?: number;
+  floor?: boolean;
+  azimuth?: number;
+  elevation?: number;
+}
+
+/** wraps a worldbody with the common scene: skybox, checker floor, lights, visual hints */
+function scene(o: SceneOpts): string {
+  const fs = o.floorSize ?? 5;
+  const floor = o.floor === false
+    ? ''
+    : `    <geom name="floor" type="plane" size="${fs} ${fs} 0.05" material="grid" condim="3"/>\n`;
+  return `<mujoco model="${o.model}">
+  <compiler angle="radian" autolimits="true" ${o.compiler ?? ''}/>
+  <option timestep="${o.timestep ?? 0.002}" ${o.option ?? ''}${o.optionBody ? `>${o.optionBody}</option>` : '/>'}
+${o.size ? `  <size ${o.size}/>\n` : ''}  <statistic center="${o.center ?? '0 0 0.5'}" extent="${o.extent ?? 2}"/>
+  <visual>
+    <headlight ambient="0.3 0.3 0.3" diffuse="0.55 0.55 0.55" specular="0.1 0.1 0.1"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+    <global azimuth="${o.azimuth ?? 130}" elevation="${o.elevation ?? -25}" offwidth="1280" offheight="720"/>
+    <quality shadowsize="4096"/>
+  </visual>
+  <asset>
+    <texture name="skybox" type="skybox" builtin="gradient" rgb1="0.35 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+    <texture name="grid" type="2d" builtin="checker" rgb1=".2 .3 .4" rgb2=".1 .15 .2" width="512" height="512" mark="edge" markrgb=".8 .8 .8"/>
+    <material name="grid" texture="grid" texrepeat="${fs * 2} ${fs * 2}" texuniform="false" reflectance="0.2"/>
+${o.assets ?? ''}
+  </asset>
+${o.defaults ? `  <default>\n${o.defaults}\n  </default>\n` : ''}  <worldbody>
+    <light name="key_light" pos="0 -1 5" dir="0 0.2 -1" diffuse="0.8 0.8 0.8" specular="0.3 0.3 0.3" directional="true" castshadow="true"/>
+    <light name="fill_light" pos="3 3 4" dir="-0.6 -0.6 -1" diffuse="0.25 0.25 0.3" castshadow="false"/>
+${floor}${o.world}
+  </worldbody>
+${o.after ?? ''}
+</mujoco>
+`;
+}
+
+// ---------------------------------------------------------------------------
+// reusable parts
+// ---------------------------------------------------------------------------
+
+/** 4-wheel skid-steer rover: returns the body XML plus tendons/actuators/sensors */
+function rover(p: string, pos: string, rgba = '0.95 0.6 0.15 1') {
+  const wheel = (n: string, x: number, y: number) => `
+      <body name="${p}_wheel_${n}" pos="${f(x)} ${f(y)} -0.02">
+        <joint name="${p}_${n}" type="hinge" axis="0 1 0" damping="0.01" armature="0.005"/>
+        <geom name="${p}_tire_${n}" type="cylinder" size="0.07 0.025" euler="1.5708 0 0" rgba="0.12 0.12 0.12 1" mass="0.25" friction="1.2 0.02 0.001"/>
+        <geom name="${p}_hub_${n}" type="cylinder" size="0.03 0.028" euler="1.5708 0 0" rgba="0.75 0.75 0.75 1" contype="0" conaffinity="0" mass="0.01"/>
+      </body>`;
+  const body = `
+    <body name="${p}_chassis" pos="${pos}">
+      <freejoint name="${p}_root"/>
+      <geom name="${p}_body" type="box" size="0.18 0.1 0.035" rgba="${rgba}" mass="2"/>
+      <geom name="${p}_cabin" type="box" size="0.07 0.07 0.03" pos="-0.03 0 0.06" rgba="0.2 0.25 0.3 1" mass="0.2"/>
+      <geom name="${p}_lamp_l" type="sphere" size="0.015" pos="0.18 0.06 0.01" rgba="1 1 0.7 1" contype="0" conaffinity="0" mass="0.001"/>
+      <geom name="${p}_lamp_r" type="sphere" size="0.015" pos="0.18 -0.06 0.01" rgba="1 1 0.7 1" contype="0" conaffinity="0" mass="0.001"/>
+      <site name="${p}_imu" pos="0 0 0"/>
+      <camera name="${p}_onboard" pos="-0.5 0 0.3" xyaxes="0 -1 0 0.4 0 1" mode="trackcom"/>${wheel('fl', 0.12, 0.14)}${wheel('rl', -0.12, 0.14)}${wheel('fr', 0.12, -0.14)}${wheel('rr', -0.12, -0.14)}
+    </body>`;
+  const tendon = `
+    <fixed name="${p}_left_drive"><joint joint="${p}_fl" coef="1"/><joint joint="${p}_rl" coef="1"/></fixed>
+    <fixed name="${p}_right_drive"><joint joint="${p}_fr" coef="1"/><joint joint="${p}_rr" coef="1"/></fixed>`;
+  const actuator = `
+    <velocity name="${p}_left_speed" tendon="${p}_left_drive" kv="1" ctrlrange="-30 30" forcerange="-6 6"/>
+    <velocity name="${p}_right_speed" tendon="${p}_right_drive" kv="1" ctrlrange="-30 30" forcerange="-6 6"/>`;
+  const sensor = `
+    <framepos name="${p}_position" objtype="body" objname="${p}_chassis"/>
+    <accelerometer name="${p}_accel" site="${p}_imu"/>
+    <gyro name="${p}_gyro" site="${p}_imu"/>
+    <jointvel name="${p}_fl_speed" joint="${p}_fl"/>
+    <jointvel name="${p}_fr_speed" joint="${p}_fr"/>`;
+  return { body, tendon, actuator, sensor };
+}
+
+/** ring made of capsules in a plane: plane 'xy' | 'xz' */
+function ring(name: string, r: number, plane: 'xy' | 'xz', segs: number, rgba: string, thick = 0.008): string {
+  let s = '';
+  for (let i = 0; i < segs; i++) {
+    const a0 = (2 * Math.PI * i) / segs, a1 = (2 * Math.PI * (i + 1)) / segs;
+    const p0 = plane === 'xy' ? [r * Math.cos(a0), r * Math.sin(a0), 0] : [r * Math.cos(a0), 0, r * Math.sin(a0)];
+    const p1 = plane === 'xy' ? [r * Math.cos(a1), r * Math.sin(a1), 0] : [r * Math.cos(a1), 0, r * Math.sin(a1)];
+    s += `\n          <geom name="${name}_${i}" type="capsule" size="${thick}" fromto="${p0.map(f).join(' ')} ${p1.map(f).join(' ')}" rgba="${rgba}" contype="0" conaffinity="0" mass="0.01"/>`;
+  }
+  return s;
+}
+
+/** visual gear: disc + teeth (axis along local y) */
+function gearGeoms(name: string, radius: number, teeth: number, phase: number, rgba: string): string {
+  let s = `\n        <geom name="${name}_disc" type="cylinder" size="${f(radius)} 0.02" euler="1.5708 0 0" rgba="${rgba}"/>`;
+  s += `\n        <geom name="${name}_hub" type="cylinder" size="0.02 0.035" euler="1.5708 0 0" rgba="0.8 0.8 0.85 1"/>`;
+  for (let k = 0; k < teeth; k++) {
+    const a = phase + (2 * Math.PI * k) / teeth;
+    const x = (radius + 0.012) * Math.cos(a), z = (radius + 0.012) * Math.sin(a);
+    // box with its local x pointing radially: rotation about y by -a
+    s += `\n        <geom name="${name}_tooth${k}" type="box" size="0.018 0.018 ${f(Math.min(0.016, radius * 0.35))}" pos="${f(x)} 0 ${f(z)}" euler="0 ${f(-a)} 0" rgba="${rgba}"/>`;
+  }
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// BASIC
+// ---------------------------------------------------------------------------
+
+const primitivesShowcase = scene({
+  model: 'primitives_showcase',
+  center: '0 0 0.5', extent: 2.2,
+  assets: `
+    <material name="red" rgba="0.9 0.25 0.2 1" specular="0.4" shininess="0.5"/>
+    <material name="orange" rgba="0.95 0.6 0.15 1" specular="0.4" shininess="0.5"/>
+    <material name="yellow" rgba="0.95 0.85 0.2 1" specular="0.4" shininess="0.5"/>
+    <material name="green" rgba="0.3 0.8 0.35 1" specular="0.4" shininess="0.5"/>
+    <material name="blue" rgba="0.25 0.5 0.95 1" specular="0.4" shininess="0.5"/>
+    <material name="purple" rgba="0.65 0.35 0.9 1" specular="0.4" shininess="0.5"/>
+    <material name="teal" rgba="0.2 0.75 0.75 1" specular="0.4" shininess="0.5"/>
+    <material name="ramp" rgba="0.55 0.55 0.6 1"/>
+    <mesh name="tetra" vertex="0 0 0  0.16 0 0  0.08 0.139 0  0.08 0.046 0.13"/>
+    <mesh name="prism" vertex="-0.1 -0.08 0  0.1 -0.08 0  0 0.08 0  -0.1 -0.08 0.1  0.1 -0.08 0.1  0 0.08 0.1"/>`,
+  world: `
+    <geom name="ramp" type="box" size="0.6 0.9 0.02" pos="-0.9 0 0.25" euler="0 0.35 0" material="ramp"/>
+    <body name="ball" pos="-1.1 -0.5 1.0">
+      <freejoint name="ball_free"/>
+      <geom name="sphere" type="sphere" size="0.1" material="red"/>
+    </body>
+    <body name="pill" pos="-1.1 0 1.2" euler="0.3 0.2 1.4">
+      <freejoint name="pill_free"/>
+      <geom name="capsule" type="capsule" size="0.06 0.12" material="orange"/>
+    </body>
+    <body name="egg" pos="-1.1 0.5 1.0" euler="0.5 0 0">
+      <freejoint name="egg_free"/>
+      <geom name="ellipsoid" type="ellipsoid" size="0.12 0.08 0.06" material="yellow"/>
+    </body>
+    <body name="can" pos="0.2 -0.5 1.3" euler="1.2 0.3 0">
+      <freejoint name="can_free"/>
+      <geom name="cylinder" type="cylinder" size="0.08 0.1" material="green"/>
+    </body>
+    <body name="crate" pos="0.2 0 1.6" euler="0.4 0.6 0.2">
+      <freejoint name="crate_free"/>
+      <geom name="box" type="box" size="0.1 0.08 0.06" material="blue"/>
+    </body>
+    <body name="pyramid" pos="0.2 0.5 1.4" euler="0.7 0.1 0.3">
+      <freejoint name="pyramid_free"/>
+      <geom name="tetrahedron" type="mesh" mesh="tetra" material="purple"/>
+    </body>
+    <body name="wedge" pos="0.7 0 1.8" euler="0.2 1.0 0">
+      <freejoint name="wedge_free"/>
+      <geom name="prism" type="mesh" mesh="prism" material="teal"/>
+    </body>`,
+  after: `
+  <sensor>
+    <framepos name="ball_pos" objtype="body" objname="ball"/>
+    <framelinvel name="ball_vel" objtype="body" objname="ball"/>
+    <framepos name="crate_pos" objtype="body" objname="crate"/>
+  </sensor>`,
+});
+
+const frictionBoxes = [
+  { n: 'ice', mu: 0.1, rgba: '0.7 0.9 1 1' },
+  { n: 'steel', mu: 0.3, rgba: '0.6 0.65 0.7 1' },
+  { n: 'wood', mu: 0.5, rgba: '0.75 0.55 0.3 1' },
+  { n: 'rubber', mu: 0.8, rgba: '0.2 0.2 0.22 1' },
+];
+const frictionRamp = scene({
+  model: 'friction_ramp',
+  center: '0 0 0.4', extent: 2,
+  world: `
+    <geom name="pivot_base" type="box" size="0.05 0.55 0.075" pos="-0.8 0 0.075" rgba="0.4 0.4 0.45 1"/>
+    <body name="ramp" pos="-0.8 0 0.17">
+      <joint name="tilt" type="hinge" axis="0 -1 0" range="0 0.8" damping="200" armature="1"/>
+      <geom name="ramp_plate" type="box" size="0.8 0.5 0.02" pos="0.8 0 0" rgba="0.85 0.85 0.9 1" mass="5" friction="0.05 0.005 0.0001"/>
+      <geom name="ramp_stop" type="box" size="0.02 0.5 0.05" pos="0.02 0 0.05" rgba="0.6 0.3 0.3 1" mass="0.2"/>
+    </body>
+${frictionBoxes.map((b, i) => `    <body name="box_${b.n}" pos="0.4 ${f(-0.36 + i * 0.24)} 0.252">
+      <freejoint name="box_${b.n}_free"/>
+      <geom name="box_${b.n}_geom" type="box" size="0.06 0.06 0.06" rgba="${b.rgba}" friction="${b.mu} 0.005 0.0001" mass="0.5"/>
+    </body>`).join('\n')}`,
+  after: `
+  <actuator>
+    <position name="ramp_angle" joint="tilt" kp="3000" ctrlrange="0 0.8"/>
+  </actuator>
+  <sensor>
+    <jointpos name="ramp_angle_sensor" joint="tilt"/>
+${frictionBoxes.map((b) => `    <framepos name="${b.n}_pos" objtype="body" objname="box_${b.n}"/>`).join('\n')}
+  </sensor>`,
+});
+
+const bounceBalls = [
+  { n: 'superball', solref: '-20000 -2', solimp: '0.9 0.95 0.001', rgba: '0.95 0.2 0.3 1' },
+  { n: 'tennis', solref: '-20000 -15', solimp: '0.9 0.95 0.001', rgba: '0.85 0.95 0.2 1' },
+  { n: 'basketball', solref: '-20000 -40', solimp: '0.9 0.95 0.001', rgba: '0.95 0.55 0.15 1' },
+  { n: 'clay', solref: '-20000 -280', solimp: '0.9 0.95 0.001', rgba: '0.6 0.45 0.35 1' },
+  { n: 'jelly', solref: '0.08 0.3', solimp: '0.5 0.95 0.03', rgba: '0.4 0.9 0.6 0.8' },
+];
+const bouncingBalls = scene({
+  model: 'bouncing_balls',
+  center: '0 0 0.7', extent: 2,
+  world: bounceBalls.map((b, i) => `
+    <body name="${b.n}" pos="${f(-0.6 + i * 0.3)} 0 1.5">
+      <freejoint name="${b.n}_free"/>
+      <geom name="${b.n}_geom" type="sphere" size="0.08" rgba="${b.rgba}" priority="1" solref="${b.solref}" solimp="${b.solimp}" mass="0.2"/>
+    </body>`).join(''),
+  after: `
+  <sensor>
+${bounceBalls.map((b) => `    <framepos name="${b.n}_height" objtype="body" objname="${b.n}"/>`).join('\n')}
+  </sensor>`,
+});
+
+const materialsShowcase = scene({
+  model: 'materials_showcase',
+  center: '0 0 0.5', extent: 1.8,
+  assets: `
+    <texture name="tex_checker" type="cube" builtin="checker" rgb1="0.9 0.9 0.9" rgb2="0.2 0.2 0.25" width="256" height="256"/>
+    <texture name="tex_gradient" type="2d" builtin="gradient" rgb1="0.95 0.4 0.2" rgb2="0.2 0.3 0.9" width="256" height="256"/>
+    <texture name="tex_noise" type="2d" builtin="flat" rgb1="0.45 0.35 0.25" mark="random" random="0.15" markrgb="0.8 0.7 0.5" width="256" height="256"/>
+    <texture name="tex_cross" type="cube" builtin="checker" rgb1="0.2 0.6 0.3" rgb2="0.9 0.9 0.6" mark="cross" markrgb="1 1 1" width="128" height="128"/>
+    <material name="mat_checker" texture="tex_checker"/>
+    <material name="mat_gradient" texture="tex_gradient"/>
+    <material name="mat_noise" texture="tex_noise" texrepeat="2 2"/>
+    <material name="mat_cross" texture="tex_cross"/>
+    <material name="mat_metal" rgba="0.75 0.77 0.8 1" specular="1" shininess="1" reflectance="0.6"/>
+    <material name="mat_gold" rgba="0.95 0.75 0.25 1" specular="1" shininess="0.9" reflectance="0.3"/>
+    <material name="mat_matte" rgba="0.8 0.3 0.3 1" specular="0" shininess="0"/>
+    <material name="mat_glass" rgba="0.6 0.85 1 0.3" specular="0.8" shininess="0.9"/>
+    <material name="mat_glow" rgba="0.3 1 0.6 1" emission="1"/>
+    <material name="mat_plastic" rgba="0.2 0.45 0.95 1" specular="0.5" shininess="0.6"/>
+    <material name="pedestal" rgba="0.25 0.25 0.28 1" specular="0.2"/>`,
+  world: `
+    <geom name="stage" type="cylinder" size="0.9 0.03" pos="0 0 0.03" material="pedestal"/>
+    <body name="turntable" pos="0 0 0.08">
+      <joint name="turntable_spin" type="hinge" axis="0 0 1" damping="0.5"/>
+      <geom name="table_disc" type="cylinder" size="0.8 0.02" rgba="0.35 0.35 0.4 1" mass="5"/>
+${[
+    ['metal_sphere', 'sphere', '0.1', 'mat_metal'],
+    ['gold_capsule', 'capsule', '0.06 0.08', 'mat_gold'],
+    ['matte_box', 'box', '0.09 0.09 0.09', 'mat_matte'],
+    ['glass_ellipsoid', 'ellipsoid', '0.12 0.08 0.1', 'mat_glass'],
+    ['glow_cylinder', 'cylinder', '0.08 0.1', 'mat_glow'],
+    ['plastic_sphere', 'sphere', '0.1', 'mat_plastic'],
+    ['checker_box', 'box', '0.09 0.09 0.09', 'mat_checker'],
+    ['gradient_sphere', 'sphere', '0.1', 'mat_gradient'],
+    ['wood_box', 'box', '0.12 0.06 0.06', 'mat_noise'],
+    ['cross_box', 'box', '0.08 0.08 0.08', 'mat_cross'],
+  ].map(([n, t, s, m], i) => {
+    const a = (2 * Math.PI * i) / 10;
+    return `      <geom name="${n}" type="${t}" size="${s}" material="${m}" pos="${f(0.6 * Math.cos(a))} ${f(0.6 * Math.sin(a))} 0.14" mass="0.2"/>`;
+  }).join('\n')}
+      <geom name="center_piece" type="ellipsoid" size="0.15 0.15 0.25" pos="0 0 0.27" material="mat_metal" mass="1"/>
+    </body>`,
+  after: `
+  <actuator>
+    <velocity name="turntable_speed" joint="turntable_spin" kv="20" ctrlrange="-3 3"/>
+  </actuator>
+  <sensor>
+    <jointvel name="turntable_rate" joint="turntable_spin"/>
+    <jointpos name="turntable_angle" joint="turntable_spin"/>
+  </sensor>`,
+});
+
+// ---------------------------------------------------------------------------
+// MECHANISM
+// ---------------------------------------------------------------------------
+
+const frame = (h: number, w = 0.3) => `
+    <geom name="post_left" type="cylinder" fromto="0 -${w} 0 0 -${w} ${h}" size="0.025" rgba="0.4 0.4 0.45 1"/>
+    <geom name="post_right" type="cylinder" fromto="0 ${w} 0 0 ${w} ${h}" size="0.025" rgba="0.4 0.4 0.45 1"/>
+    <geom name="crossbar" type="cylinder" fromto="0 -${w} ${h} 0 ${w} ${h}" size="0.02" rgba="0.5 0.5 0.55 1"/>`;
+
+const simplePendulum = scene({
+  model: 'simple_pendulum',
+  center: '0 0 0.9', extent: 1.5,
+  world: `${frame(1.25)}
+    <body name="pendulum" pos="0 0 1.2">
+      <joint name="swing" type="hinge" axis="0 1 0" damping="0.01"/>
+      <geom name="rod" type="capsule" fromto="0 0 0 0 0 -0.6" size="0.01" rgba="0.8 0.8 0.85 1" mass="0.05"/>
+      <geom name="bob" type="sphere" pos="0 0 -0.6" size="0.06" rgba="0.9 0.3 0.2 1" mass="1"/>
+      <site name="bob_site" pos="0 0 -0.6" size="0.01"/>
+    </body>`,
+  after: `
+  <actuator>
+    <motor name="torque" joint="swing" gear="1" ctrlrange="-3 3"/>
+  </actuator>
+  <sensor>
+    <jointpos name="angle" joint="swing"/>
+    <jointvel name="angular_velocity" joint="swing"/>
+    <framepos name="bob_position" objtype="site" objname="bob_site"/>
+  </sensor>
+  <keyframe>
+    <key name="horizontal" qpos="1.5708"/>
+    <key name="small_angle" qpos="0.2"/>
+  </keyframe>`,
+});
+
+const doublePendulum = scene({
+  model: 'double_pendulum',
+  center: '0 0 1.2', extent: 1.8,
+  defaults: `    <default class="link"><geom contype="0" conaffinity="0"/><joint type="hinge" axis="0 1 0" damping="0"/></default>`,
+  world: `${frame(1.65)}
+    <body name="upper_link" pos="0 0 1.6" childclass="link">
+      <joint name="shoulder"/>
+      <geom name="upper_rod" type="capsule" fromto="0 0 0 0 0 -0.5" size="0.02" rgba="0.25 0.55 0.95 1" mass="1"/>
+      <body name="lower_link" pos="0 0 -0.5">
+        <joint name="elbow"/>
+        <geom name="lower_rod" type="capsule" fromto="0 0 0 0 0 -0.5" size="0.02" rgba="0.95 0.45 0.2 1" mass="1"/>
+        <geom name="tip_mass" type="sphere" pos="0 0 -0.5" size="0.04" rgba="0.95 0.85 0.2 1" mass="0.2"/>
+        <site name="tip" pos="0 0 -0.5" size="0.01"/>
+      </body>
+    </body>`,
+  after: `
+  <actuator>
+    <motor name="shoulder_torque" joint="shoulder" ctrlrange="-5 5"/>
+    <motor name="elbow_torque" joint="elbow" ctrlrange="-3 3"/>
+  </actuator>
+  <sensor>
+    <jointpos name="shoulder_angle" joint="shoulder"/>
+    <jointpos name="elbow_angle" joint="elbow"/>
+    <jointvel name="shoulder_vel" joint="shoulder"/>
+    <jointvel name="elbow_vel" joint="elbow"/>
+    <framepos name="tip_position" objtype="site" objname="tip"/>
+  </sensor>
+  <keyframe>
+    <key name="chaotic" qpos="2.2 0.6"/>
+    <key name="near_upright" qpos="3.1 0.05"/>
+  </keyframe>`,
+});
+
+const cartPole = scene({
+  model: 'cart_pole',
+  center: '0 0 1', extent: 2,
+  world: `
+    <geom name="rail" type="box" size="1.7 0.02 0.02" pos="0 0 1" rgba="0.5 0.5 0.55 1" contype="0" conaffinity="0"/>
+    <geom name="rail_stand_l" type="cylinder" fromto="-1.7 0 0 -1.7 0 1" size="0.03" rgba="0.4 0.4 0.45 1"/>
+    <geom name="rail_stand_r" type="cylinder" fromto="1.7 0 0 1.7 0 1" size="0.03" rgba="0.4 0.4 0.45 1"/>
+    <body name="cart" pos="0 0 1">
+      <joint name="slider" type="slide" axis="1 0 0" range="-1.5 1.5" damping="0.2"/>
+      <geom name="cart_body" type="box" size="0.14 0.1 0.06" rgba="0.2 0.5 0.9 1" mass="1" contype="0" conaffinity="0"/>
+      <body name="pole" pos="0 -0.12 0">
+        <joint name="hinge" type="hinge" axis="0 1 0" damping="0.002"/>
+        <geom name="pole_geom" type="capsule" fromto="0 0 0 0 0 0.7" size="0.02" rgba="0.95 0.7 0.2 1" mass="0.2" contype="0" conaffinity="0"/>
+        <geom name="pole_tip" type="sphere" pos="0 0 0.7" size="0.035" rgba="0.9 0.3 0.2 1" mass="0.05" contype="0" conaffinity="0"/>
+      </body>
+    </body>`,
+  after: `
+  <actuator>
+    <motor name="cart_force" joint="slider" gear="1" ctrlrange="-20 20"/>
+  </actuator>
+  <sensor>
+    <jointpos name="cart_position" joint="slider"/>
+    <jointpos name="pole_angle" joint="hinge"/>
+    <jointvel name="cart_velocity" joint="slider"/>
+    <jointvel name="pole_angular_velocity" joint="hinge"/>
+  </sensor>
+  <keyframe>
+    <key name="slightly_tilted" qpos="0 0.15"/>
+    <key name="hanging" qpos="0 3.1416"/>
+  </keyframe>`,
+});
+
+const fourBar = scene({
+  model: 'four_bar_linkage',
+  option: 'integrator="implicitfast"',
+  center: '0.3 0 1.1', extent: 1.2,
+  defaults: `    <default class="bar"><geom type="capsule" contype="0" conaffinity="0" density="2000"/><joint type="hinge" axis="0 1 0" damping="0.02"/></default>`,
+  world: `
+    <geom name="ground_link" type="capsule" fromto="0 0.06 1 0.5 0.06 1" size="0.015" rgba="0.4 0.4 0.45 1" contype="0" conaffinity="0"/>
+    <geom name="pillar_a" type="cylinder" fromto="0 0.06 0 0 0.06 1" size="0.02" rgba="0.35 0.35 0.4 1"/>
+    <geom name="pillar_d" type="cylinder" fromto="0.5 0.06 0 0.5 0.06 1" size="0.02" rgba="0.35 0.35 0.4 1"/>
+    <body name="crank" pos="0 0 1" childclass="bar">
+      <joint name="crank_joint" armature="0.01"/>
+      <geom name="crank_bar" fromto="0 0 0 0 0 0.2" size="0.018" rgba="0.95 0.35 0.25 1"/>
+      <body name="coupler" pos="0 0 0.2">
+        <joint name="coupler_joint"/>
+        <geom name="coupler_bar" fromto="0 -0.04 0 0.6 -0.04 0.15" size="0.015" rgba="0.25 0.6 0.95 1"/>
+        <geom name="coupler_arm" fromto="0.3 -0.04 0.075 0.35 -0.04 0.3" size="0.01" rgba="0.25 0.6 0.95 1"/>
+        <site name="coupler_point" pos="0.35 -0.04 0.3" size="0.02" rgba="1 1 0.3 1"/>
+      </body>
+    </body>
+    <body name="rocker" pos="0.5 0 1" childclass="bar">
+      <joint name="rocker_joint"/>
+      <geom name="rocker_bar" fromto="0 0.03 0 0.1 0.03 0.35" size="0.018" rgba="0.3 0.85 0.4 1"/>
+    </body>`,
+  after: `
+  <equality>
+    <connect name="loop_closure" body1="coupler" body2="rocker" anchor="0.6 0 0.15"/>
+  </equality>
+  <actuator>
+    <velocity name="crank_speed" joint="crank_joint" kv="5" ctrlrange="-8 8"/>
+  </actuator>
+  <sensor>
+    <jointpos name="crank_angle" joint="crank_joint"/>
+    <jointpos name="rocker_angle" joint="rocker_joint"/>
+    <jointvel name="rocker_rate" joint="rocker_joint"/>
+    <framepos name="coupler_curve" objtype="site" objname="coupler_point"/>
+  </sensor>`,
+});
+
+const sliderCrank = scene({
+  model: 'slider_crank',
+  option: 'integrator="implicitfast"',
+  center: '0.3 0 1', extent: 1.2,
+  defaults: `    <default class="part"><geom contype="0" conaffinity="0" density="2000"/></default>`,
+  world: `
+    <geom name="crank_stand" type="cylinder" fromto="0 0.08 0 0 0.08 1" size="0.03" rgba="0.35 0.35 0.4 1"/>
+    <geom name="cylinder_housing" type="box" size="0.2 0.07 0.07" pos="0.55 0 1" rgba="0.7 0.75 0.8 0.25" contype="0" conaffinity="0"/>
+    <geom name="housing_stand" type="box" size="0.05 0.05 0.465" pos="0.55 0 0.465" rgba="0.35 0.35 0.4 1"/>
+    <body name="crank" pos="0 0 1" childclass="part">
+      <joint name="crank_joint" type="hinge" axis="0 1 0" damping="0.05" armature="0.01"/>
+      <geom name="flywheel" type="cylinder" size="0.2 0.015" pos="0 0.04 0" euler="1.5708 0 0" rgba="0.3 0.3 0.35 1"/>
+      <geom name="flywheel_mark" type="box" size="0.02 0.017 0.08" pos="0 0.04 -0.1" rgba="0.95 0.8 0.2 1"/>
+      <geom name="crank_arm" type="capsule" fromto="0 0 0 0 0 0.15" size="0.02" rgba="0.9 0.35 0.25 1"/>
+      <body name="connecting_rod" pos="0 0 0.15">
+        <joint name="rod_joint" type="hinge" axis="0 1 0"/>
+        <geom name="rod_geom" type="capsule" fromto="0 -0.03 0 0.47697 -0.03 -0.15" size="0.015" rgba="0.25 0.6 0.95 1"/>
+      </body>
+    </body>
+    <body name="piston" pos="0.47697 0 1" childclass="part">
+      <joint name="piston_slide" type="slide" axis="1 0 0" range="-0.25 0.25" damping="0.5"/>
+      <geom name="piston_head" type="cylinder" size="0.06 0.06" euler="0 1.5708 0" rgba="0.85 0.85 0.9 1"/>
+    </body>`,
+  after: `
+  <equality>
+    <connect name="wrist_pin" body1="connecting_rod" body2="piston" anchor="0.47697 0 -0.15"/>
+  </equality>
+  <actuator>
+    <velocity name="crank_speed" joint="crank_joint" kv="5" ctrlrange="-10 10"/>
+  </actuator>
+  <sensor>
+    <jointpos name="crank_angle" joint="crank_joint"/>
+    <jointpos name="piston_position" joint="piston_slide"/>
+    <jointvel name="piston_velocity" joint="piston_slide"/>
+  </sensor>`,
+});
+
+const gearTrain = scene({
+  model: 'gear_train',
+  option: 'integrator="implicitfast"',
+  center: '0.2 0 1.1', extent: 1.2,
+  defaults: `    <default class="gear"><geom contype="0" conaffinity="0" density="1500"/><joint type="hinge" axis="0 1 0" damping="0.02" armature="0.01"/></default>`,
+  world: `
+    <geom name="back_plate" type="box" size="0.65 0.01 0.45" pos="0.25 0.08 1.1" rgba="0.3 0.32 0.36 1"/>
+    <geom name="plate_leg" type="box" size="0.05 0.05 0.33" pos="0.25 0.08 0.33" rgba="0.3 0.32 0.36 1"/>
+    <body name="input_gear" pos="0 0 1" childclass="gear">
+      <joint name="input_spin"/>${gearGeoms('g1', 0.2, 16, 0, '0.9 0.4 0.2 1')}
+    </body>
+    <body name="idler_gear" pos="0.324 0 1" childclass="gear">
+      <joint name="idler_spin"/>${gearGeoms('g2', 0.1, 8, Math.PI / 8, '0.25 0.6 0.95 1')}
+    </body>
+    <body name="output_gear" pos="0.324 0 1.274" childclass="gear">
+      <joint name="output_spin"/>${gearGeoms('g3', 0.15, 12, 0, '0.3 0.85 0.4 1')}
+    </body>
+    <body name="dial" pos="0.75 0 1.274" childclass="gear">
+      <joint name="dial_spin"/>
+      <geom name="dial_face" type="cylinder" size="0.08 0.01" euler="1.5708 0 0" rgba="0.95 0.95 0.9 1"/>
+      <geom name="dial_needle" type="box" size="0.006 0.012 0.07" pos="0 -0.015 0.04" rgba="0.9 0.1 0.1 1"/>
+    </body>`,
+  after: `
+  <tendon>
+    <fixed name="shaft_coupling"><joint joint="output_spin" coef="1"/><joint joint="dial_spin" coef="-1"/></fixed>
+  </tendon>
+  <equality>
+    <joint name="mesh_1_2" joint1="idler_spin" joint2="input_spin" polycoef="0 -2 0 0 0"/>
+    <joint name="mesh_2_3" joint1="output_spin" joint2="idler_spin" polycoef="0 -0.6667 0 0 0"/>
+    <tendon name="dial_link" tendon1="shaft_coupling"/>
+  </equality>
+  <actuator>
+    <velocity name="input_speed" joint="input_spin" kv="3" ctrlrange="-4 4"/>
+  </actuator>
+  <sensor>
+    <jointvel name="input_rate" joint="input_spin"/>
+    <jointvel name="idler_rate" joint="idler_spin"/>
+    <jointvel name="output_rate" joint="output_spin"/>
+    <tendonpos name="coupling_error" tendon="shaft_coupling"/>
+  </sensor>`,
+});
+
+const cradleN = 5;
+const newtonsCradle = scene({
+  model: 'newtons_cradle',
+  timestep: 0.0005,
+  center: '0 0 0.8', extent: 1.4,
+  defaults: `    <default class="ball"><geom type="sphere" size="0.05" density="7800" condim="1" priority="1" solref="-1000000 -2" solimp="0.9 0.95 0.001" rgba="0.8 0.82 0.86 1"/></default>
+    <default class="string"><geom type="capsule" size="0.002" contype="0" conaffinity="0" mass="0.001" rgba="0.15 0.15 0.15 1"/></default>`,
+  assets: `    <material name="chrome" rgba="0.8 0.82 0.86 1" specular="1" shininess="1" reflectance="0.5"/>`,
+  world: `
+    <geom name="base_plate" type="box" size="0.45 0.25 0.02" pos="0 0 0.02" rgba="0.15 0.15 0.18 1"/>
+${[-1, 1].map((sx) => [-1, 1].map((sy) => `    <geom name="pillar_${sx > 0 ? 'p' : 'n'}${sy > 0 ? 'p' : 'n'}" type="cylinder" fromto="${0.4 * sx} ${0.2 * sy} 0.04 ${0.4 * sx} ${0.2 * sy} 1.2" size="0.012" rgba="0.6 0.6 0.65 1"/>`).join('\n')).join('\n')}
+    <geom name="top_bar_front" type="cylinder" fromto="-0.4 -0.2 1.2 0.4 -0.2 1.2" size="0.012" rgba="0.6 0.6 0.65 1"/>
+    <geom name="top_bar_back" type="cylinder" fromto="-0.4 0.2 1.2 0.4 0.2 1.2" size="0.012" rgba="0.6 0.6 0.65 1"/>
+${Array.from({ length: cradleN }, (_, i) => `    <body name="ball_${i + 1}" pos="${f((i - (cradleN - 1) / 2) * 0.104)} 0 1.2">
+      <joint name="swing_${i + 1}" type="hinge" axis="0 1 0" damping="0.0005"/>
+      <geom name="string_${i + 1}a" class="string" fromto="0 -0.2 0 0 0 -0.7"/>
+      <geom name="string_${i + 1}b" class="string" fromto="0 0.2 0 0 0 -0.7"/>
+      <geom name="ball_${i + 1}_geom" class="ball" pos="0 0 -0.75" material="chrome"/>
+    </body>`).join('\n')}`,
+  after: `
+  <actuator>
+    <motor name="kick_first" joint="swing_1" ctrlrange="-5 5"/>
+  </actuator>
+  <sensor>
+    <jointpos name="first_angle" joint="swing_1"/>
+    <jointpos name="last_angle" joint="swing_${cradleN}"/>
+    <jointvel name="first_rate" joint="swing_1"/>
+    <jointvel name="last_rate" joint="swing_${cradleN}"/>
+  </sensor>
+  <keyframe>
+    <key name="lift_one" qpos="0.6 0 0 0 0"/>
+    <key name="lift_two" qpos="0.6 0.6 0 0 0"/>
+    <key name="both_sides" qpos="0.5 0 0 0 -0.5"/>
+  </keyframe>`,
+});
+
+const springs = [
+  { n: 'under', c: 1, rgba: '0.95 0.35 0.25 1', label: 'underdamped' },
+  { n: 'critical', c: 20, rgba: '0.95 0.8 0.2 1', label: 'critical' },
+  { n: 'over', c: 80, rgba: '0.3 0.8 0.4 1', label: 'overdamped' },
+];
+const springDamper = scene({
+  model: 'spring_damper',
+  center: '0 0 1', extent: 1.5,
+  world: `
+    <geom name="ceiling" type="box" size="0.8 0.1 0.03" pos="0 0 1.8" rgba="0.4 0.4 0.45 1"/>
+    <geom name="ceiling_post_l" type="cylinder" fromto="-0.8 0 0 -0.8 0 1.8" size="0.025" rgba="0.35 0.35 0.4 1"/>
+    <geom name="ceiling_post_r" type="cylinder" fromto="0.8 0 0 0.8 0 1.8" size="0.025" rgba="0.35 0.35 0.4 1"/>
+${springs.map((s, i) => `    <site name="anchor_${s.n}" pos="${f(-0.5 + i * 0.5)} 0 1.77" size="0.015"/>
+    <body name="mass_${s.n}" pos="${f(-0.5 + i * 0.5)} 0 1.0">
+      <joint name="spring_${s.n}" type="slide" axis="0 0 1" stiffness="100" damping="${s.c}" range="-0.8 0.6"/>
+      <geom name="mass_${s.n}_geom" type="box" size="0.08 0.08 0.06" rgba="${s.rgba}" mass="1" contype="0" conaffinity="0"/>
+      <site name="hook_${s.n}" pos="0 0 0.06" size="0.012"/>
+    </body>`).join('\n')}`,
+  after: `
+  <tendon>
+${springs.map((s) => `    <spatial name="coil_${s.n}" width="0.01" rgba="0.75 0.75 0.8 1"><site site="anchor_${s.n}"/><site site="hook_${s.n}"/></spatial>`).join('\n')}
+  </tendon>
+  <actuator>
+${springs.map((s) => `    <motor name="push_${s.n}" joint="spring_${s.n}" ctrlrange="-40 40"/>`).join('\n')}
+  </actuator>
+  <sensor>
+${springs.map((s) => `    <jointpos name="${s.label}_displacement" joint="spring_${s.n}"/>`).join('\n')}
+${springs.map((s) => `    <jointvel name="${s.label}_velocity" joint="spring_${s.n}"/>`).join('\n')}
+  </sensor>
+  <keyframe>
+    <key name="pulled_down" qpos="-0.4 -0.4 -0.4"/>
+    <key name="lifted" qpos="0.3 0.3 0.3"/>
+  </keyframe>`,
+});
+
+const pulleySystem = scene({
+  model: 'pulley_atwood',
+  center: '0 0 1.2', extent: 1.6,
+  world: `
+    <geom name="support_post" type="cylinder" fromto="0 0.15 0 0 0.15 2.05" size="0.03" rgba="0.35 0.35 0.4 1"/>
+    <geom name="axle" type="cylinder" fromto="0 0.15 2 0 -0.05 2" size="0.015" rgba="0.6 0.6 0.65 1" contype="0" conaffinity="0"/>
+    <geom name="pulley_wheel" type="cylinder" size="0.15 0.02" pos="0 0 2" euler="1.5708 0 0" rgba="0.85 0.55 0.2 1" contype="0" conaffinity="0"/>
+    <site name="wrap_side" pos="0 0 2.3" size="0.01" rgba="0 0 0 0"/>
+    <body name="light_mass" pos="-0.15 0 1.2">
+      <joint name="light_lift" type="slide" axis="0 0 1" range="-1.1 0.55" damping="0.05"/>
+      <geom name="light_block" type="box" size="0.07 0.07 0.06" rgba="0.3 0.6 0.95 1" mass="1"/>
+      <site name="light_hook" pos="0 0 0.06" size="0.01"/>
+    </body>
+    <body name="heavy_mass" pos="0.15 0 1.2">
+      <joint name="heavy_lift" type="slide" axis="0 0 1" range="-1.1 0.55" damping="0.05"/>
+      <geom name="heavy_block" type="box" size="0.08 0.08 0.08" rgba="0.9 0.35 0.25 1" mass="1.2"/>
+      <site name="heavy_hook" pos="0 0 0.08" size="0.01"/>
+    </body>`,
+  after: `
+  <tendon>
+    <spatial name="rope" limited="true" range="0 1.95" width="0.006" rgba="0.95 0.95 0.85 1">
+      <site site="light_hook"/>
+      <geom geom="pulley_wheel" sidesite="wrap_side"/>
+      <site site="heavy_hook"/>
+    </spatial>
+  </tendon>
+  <actuator>
+    <motor name="lift_light_mass" joint="light_lift" ctrlrange="-30 30"/>
+  </actuator>
+  <sensor>
+    <tendonpos name="rope_length" tendon="rope"/>
+    <jointpos name="light_height" joint="light_lift"/>
+    <jointpos name="heavy_height" joint="heavy_lift"/>
+    <jointvel name="light_velocity" joint="light_lift"/>
+  </sensor>`,
+});
+
+// ---------------------------------------------------------------------------
+// ROBOT
+// ---------------------------------------------------------------------------
+
+const planarArm = scene({
+  model: 'planar_arm_2link',
+  center: '0.3 0 0.6', extent: 1.3,
+  defaults: `    <default class="arm"><joint type="hinge" axis="0 1 0" damping="3" armature="0.02"/><geom type="capsule" density="400"/></default>`,
+  world: `
+    <geom name="pedestal" type="cylinder" fromto="0 0 0 0 0 0.55" size="0.06" rgba="0.3 0.3 0.35 1"/>
+    <body name="upper_arm" pos="0 0 0.6" childclass="arm">
+      <joint name="shoulder" range="-2.9 2.9"/>
+      <geom name="shoulder_cap" type="cylinder" size="0.06 0.05" euler="1.5708 0 0" rgba="0.2 0.2 0.25 1"/>
+      <geom name="upper_link" fromto="0 0 0 0.4 0 0" size="0.04" rgba="0.95 0.55 0.15 1"/>
+      <body name="forearm" pos="0.4 0 0">
+        <joint name="elbow" range="-2.6 2.6"/>
+        <geom name="elbow_cap" type="cylinder" size="0.05 0.045" euler="1.5708 0 0" rgba="0.2 0.2 0.25 1"/>
+        <geom name="fore_link" fromto="0 0 0 0.3 0 0" size="0.032" rgba="0.25 0.55 0.95 1"/>
+        <site name="end_effector" pos="0.33 0 0" size="0.02" rgba="1 1 0.2 1"/>
+      </body>
+    </body>
+    <body name="target" mocap="true" pos="0.5 0 0.9">
+      <geom name="target_marker" type="sphere" size="0.03" rgba="0.2 1 0.3 0.5" contype="0" conaffinity="0"/>
+    </body>`,
+  after: `
+  <actuator>
+    <position name="shoulder_pos" joint="shoulder" kp="300" ctrlrange="-2.9 2.9"/>
+    <position name="elbow_pos" joint="elbow" kp="150" ctrlrange="-2.6 2.6"/>
+  </actuator>
+  <sensor>
+    <jointpos name="shoulder_angle" joint="shoulder"/>
+    <jointpos name="elbow_angle" joint="elbow"/>
+    <framepos name="ee_position" objtype="site" objname="end_effector"/>
+    <actuatorfrc name="shoulder_torque" actuator="shoulder_pos"/>
+  </sensor>
+  <keyframe>
+    <key name="raised" qpos="-0.8 0.9" ctrl="-0.8 0.9"/>
+  </keyframe>`,
+});
+
+const armBoxes = [
+  { n: 'red_block', y: -0.1, rgba: '0.9 0.25 0.2 1' },
+  { n: 'green_block', y: 0, rgba: '0.3 0.85 0.35 1' },
+  { n: 'blue_block', y: 0.1, rgba: '0.25 0.5 0.95 1' },
+];
+const armHome = [0, 0.754, -0.961, 1.778, 0, 0, 0, 0];
+const arm6dof = scene({
+  model: 'arm_6dof_gripper',
+  center: '0.25 0 0.4', extent: 1.2,
+  defaults: `    <default class="arm"><joint type="hinge" damping="12" armature="0.05"/><geom density="800" rgba="0.85 0.87 0.9 1"/></default>
+    <default class="accent"><geom rgba="0.95 0.5 0.1 1"/></default>
+    <default class="finger"><joint type="slide" damping="2" armature="0.01" range="0 0.028"/><geom type="box" friction="2 0.05 0.001" condim="4" rgba="0.2 0.2 0.22 1" density="800"/></default>`,
+  world: `
+    <geom name="table_top" type="box" size="0.15 0.25 0.02" pos="0.45 0 0.18" rgba="0.6 0.45 0.3 1"/>
+    <geom name="table_leg" type="box" size="0.1 0.2 0.08" pos="0.45 0 0.08" rgba="0.45 0.33 0.22 1"/>
+    <geom name="arm_base" type="cylinder" size="0.1 0.05" pos="0 0 0.05" rgba="0.2 0.2 0.25 1"/>
+    <body name="turret" pos="0 0 0.1" childclass="arm" gravcomp="1">
+      <joint name="j1_base_yaw" axis="0 0 1" range="-3.14 3.14" damping="25"/>
+      <geom name="turret_geom" type="cylinder" fromto="0 0 0 0 0 0.12" size="0.07"/>
+      <body name="upper_arm" pos="0 0 0.12" gravcomp="1">
+        <joint name="j2_shoulder" axis="0 1 0" range="-1.75 1.75"/>
+        <geom name="shoulder_hub" type="cylinder" size="0.055 0.06" euler="1.5708 0 0" class="accent"/>
+        <geom name="upper_arm_geom" type="capsule" fromto="0 0 0 0 0 0.3" size="0.045"/>
+        <body name="forearm" pos="0 0 0.3" gravcomp="1">
+          <joint name="j3_elbow" axis="0 1 0" range="-2.6 2.6"/>
+          <geom name="elbow_hub" type="cylinder" size="0.045 0.05" euler="1.5708 0 0" class="accent"/>
+          <geom name="forearm_geom" type="capsule" fromto="0 0 0 0.25 0 0" size="0.035"/>
+          <body name="wrist_pitch_link" pos="0.25 0 0" gravcomp="1">
+            <joint name="j4_wrist_pitch" axis="0 1 0" range="-2.1 2.1"/>
+            <geom name="wrist_hub" type="cylinder" size="0.035 0.04" euler="1.5708 0 0" class="accent"/>
+            <geom name="wrist_geom" type="capsule" fromto="0 0 0 0.07 0 0" size="0.03"/>
+            <body name="wrist_yaw_link" pos="0.07 0 0" gravcomp="1">
+              <joint name="j5_wrist_yaw" axis="0 0 1" range="-1.6 1.6"/>
+              <geom name="wrist_yaw_geom" type="sphere" size="0.032" class="accent"/>
+              <body name="hand" pos="0.03 0 0" gravcomp="1">
+                <joint name="j6_wrist_roll" axis="1 0 0" range="-3.14 3.14"/>
+                <geom name="palm" type="box" size="0.015 0.05 0.02" pos="0.015 0 0" rgba="0.3 0.3 0.33 1"/>
+                <site name="grip_site" pos="0.09 0 0" size="0.008" rgba="1 0.2 0.2 1"/>
+                <body name="finger_left" pos="0.04 0.035 0" childclass="finger" gravcomp="1">
+                  <joint name="finger_left_slide" axis="0 -1 0"/>
+                  <geom name="finger_left_geom" size="0.03 0.006 0.014" pos="0.03 0 0"/>
+                  <site name="finger_left_pad" type="box" size="0.03 0.008 0.015" pos="0.03 0 0" rgba="0 0 0 0"/>
+                </body>
+                <body name="finger_right" pos="0.04 -0.035 0" childclass="finger" gravcomp="1">
+                  <joint name="finger_right_slide" axis="0 1 0"/>
+                  <geom name="finger_right_geom" size="0.03 0.006 0.014" pos="0.03 0 0"/>
+                  <site name="finger_right_pad" type="box" size="0.03 0.008 0.015" pos="0.03 0 0" rgba="0 0 0 0"/>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+${armBoxes.map((b) => `    <body name="${b.n}" pos="0.45 ${b.y} 0.226">
+      <freejoint name="${b.n}_free"/>
+      <geom name="${b.n}_geom" type="box" size="0.025 0.025 0.025" rgba="${b.rgba}" mass="0.05" friction="1.5 0.05 0.001"/>
+    </body>`).join('\n')}`,
+  after: `
+  <equality>
+    <joint name="finger_mirror" joint1="finger_right_slide" joint2="finger_left_slide" solref="0.005 1"/>
+  </equality>
+  <actuator>
+    <position name="base_yaw" joint="j1_base_yaw" kp="150" ctrlrange="-3.14 3.14"/>
+    <position name="shoulder" joint="j2_shoulder" kp="250" ctrlrange="-1.75 1.75"/>
+    <position name="elbow" joint="j3_elbow" kp="180" ctrlrange="-2.6 2.6"/>
+    <position name="wrist_pitch" joint="j4_wrist_pitch" kp="60" ctrlrange="-2.1 2.1"/>
+    <position name="wrist_yaw" joint="j5_wrist_yaw" kp="30" ctrlrange="-1.6 1.6"/>
+    <position name="wrist_roll" joint="j6_wrist_roll" kp="30" ctrlrange="-3.14 3.14"/>
+    <position name="gripper" joint="finger_left_slide" kp="1000" ctrlrange="0 0.028" forcerange="-20 20"/>
+  </actuator>
+  <sensor>
+    <jointpos name="base_yaw_angle" joint="j1_base_yaw"/>
+    <jointpos name="shoulder_angle" joint="j2_shoulder"/>
+    <jointpos name="elbow_angle" joint="j3_elbow"/>
+    <jointpos name="wrist_pitch_angle" joint="j4_wrist_pitch"/>
+    <jointpos name="gripper_opening" joint="finger_left_slide"/>
+    <framepos name="gripper_position" objtype="site" objname="grip_site"/>
+    <touch name="left_finger_touch" site="finger_left_pad"/>
+    <touch name="right_finger_touch" site="finger_right_pad"/>
+  </sensor>
+  <keyframe>
+    <key name="home" qpos="${armHome.join(' ')} ${armBoxes.map((b) => `0.45 ${b.y} 0.226 1 0 0 0`).join(' ')}" ctrl="0 0.754 -0.961 1.778 0 0 0"/>
+  </keyframe>`,
+});
+
+const diffObstacles = [
+  [1.0, 0.4, 0.1, '0.9 0.3 0.3 1'], [1.4, -0.5, 0.12, '0.3 0.8 0.4 1'],
+  [-0.8, 0.9, 0.1, '0.3 0.5 0.95 1'], [0.3, -1.2, 0.15, '0.95 0.8 0.2 1'],
+];
+const diffDrive = scene({
+  model: 'differential_drive_robot',
+  option: 'integrator="implicitfast"',
+  center: '0 0 0.2', extent: 2.5,
+  floorSize: 4,
+  world: `
+    <body name="chassis" pos="0 0 0.08">
+      <freejoint name="root"/>
+      <geom name="chassis_plate" type="box" size="0.2 0.14 0.025" rgba="0.2 0.6 0.9 1" mass="3"/>
+      <geom name="battery" type="box" size="0.08 0.08 0.03" pos="-0.05 0 0.055" rgba="0.15 0.15 0.18 1" mass="0.8"/>
+      <geom name="lidar" type="cylinder" size="0.04 0.025" pos="0.1 0 0.06" rgba="0.9 0.9 0.9 1" mass="0.1"/>
+      <geom name="caster" type="sphere" size="0.03" pos="-0.16 0 -0.05" rgba="0.7 0.7 0.7 1" condim="1" mass="0.05"/>
+      <site name="imu" pos="0 0 0" size="0.01"/>
+      <camera name="follow" pos="-0.8 0 0.5" xyaxes="0 -1 0 0.5 0 1" mode="trackcom"/>
+      <body name="wheel_left" pos="0.06 0.17 0">
+        <joint name="left_wheel" type="hinge" axis="0 1 0" damping="0.01" armature="0.005"/>
+        <geom name="left_tire" type="cylinder" size="0.08 0.02" euler="1.5708 0 0" rgba="0.12 0.12 0.12 1" mass="0.3" friction="1.5 0.02 0.001"/>
+      </body>
+      <body name="wheel_right" pos="0.06 -0.17 0">
+        <joint name="right_wheel" type="hinge" axis="0 1 0" damping="0.01" armature="0.005"/>
+        <geom name="right_tire" type="cylinder" size="0.08 0.02" euler="1.5708 0 0" rgba="0.12 0.12 0.12 1" mass="0.3" friction="1.5 0.02 0.001"/>
+      </body>
+    </body>
+${diffObstacles.map(([x, y, s, c], i) => `    <body name="obstacle_${i + 1}" pos="${x} ${y} ${s}">
+      <freejoint name="obstacle_${i + 1}_free"/>
+      <geom name="obstacle_${i + 1}_geom" type="box" size="${s} ${s} ${s}" rgba="${c}" mass="0.5"/>
+    </body>`).join('\n')}
+    <geom name="wall_north" type="box" size="2.5 0.05 0.15" pos="0 2.5 0.15" rgba="0.5 0.5 0.55 1"/>
+    <geom name="wall_south" type="box" size="2.5 0.05 0.15" pos="0 -2.5 0.15" rgba="0.5 0.5 0.55 1"/>
+    <geom name="wall_east" type="box" size="0.05 2.5 0.15" pos="2.5 0 0.15" rgba="0.5 0.5 0.55 1"/>
+    <geom name="wall_west" type="box" size="0.05 2.5 0.15" pos="-2.5 0 0.15" rgba="0.5 0.5 0.55 1"/>`,
+  after: `
+  <actuator>
+    <velocity name="left_speed" joint="left_wheel" kv="1" ctrlrange="-15 15" forcerange="-4 4"/>
+    <velocity name="right_speed" joint="right_wheel" kv="1" ctrlrange="-15 15" forcerange="-4 4"/>
+  </actuator>
+  <sensor>
+    <jointvel name="left_wheel_speed" joint="left_wheel"/>
+    <jointvel name="right_wheel_speed" joint="right_wheel"/>
+    <framepos name="robot_position" objtype="body" objname="chassis"/>
+    <accelerometer name="imu_accel" site="imu"/>
+    <gyro name="imu_gyro" site="imu"/>
+  </sensor>`,
+});
+
+const legs = [
+  { n: 'front_left', dx: 1, dy: 1 },
+  { n: 'back_left', dx: -1, dy: 1 },
+  { n: 'back_right', dx: -1, dy: -1 },
+  { n: 'front_right', dx: 1, dy: -1 },
+];
+const quadruped = scene({
+  model: 'quadruped',
+  center: '0 0 0.3', extent: 2,
+  floorSize: 6,
+  defaults: `    <default class="leg"><joint type="hinge" damping="1" armature="0.02"/><geom type="capsule" density="400" rgba="0.85 0.65 0.2 1" friction="1.2 0.02 0.001"/></default>`,
+  world: `
+    <body name="torso" pos="0 0 0.42">
+      <freejoint name="root"/>
+      <geom name="torso_geom" type="sphere" size="0.14" density="500" rgba="0.25 0.45 0.85 1"/>
+      <geom name="head" type="sphere" size="0.05" pos="0.15 0 0.05" rgba="0.95 0.95 0.95 1" mass="0.1"/>
+      <site name="imu" pos="0 0 0" size="0.01"/>
+      <camera name="tracking" pos="0 -2 1" xyaxes="1 0 0 0 0.45 0.9" mode="trackcom"/>
+${legs.map(({ n, dx, dy }) => `      <body name="${n}_thigh" pos="${f(dx * 0.1)} ${f(dy * 0.1)} 0" childclass="leg">
+        <joint name="${n}_hip" axis="0 0 1" range="-0.6 0.6"/>
+        <geom name="${n}_thigh_geom" fromto="0 0 0 ${f(dx * 0.15)} ${f(dy * 0.15)} 0" size="0.04"/>
+        <body name="${n}_shin" pos="${f(dx * 0.15)} ${f(dy * 0.15)} 0">
+          <joint name="${n}_knee" axis="${dy} ${-dx} 0" range="-0.6 0.8"/>
+          <geom name="${n}_shin_geom" fromto="0 0 0 ${f(dx * 0.08)} ${f(dy * 0.08)} -0.3" size="0.035"/>
+          <geom name="${n}_foot" type="sphere" pos="${f(dx * 0.08)} ${f(dy * 0.08)} -0.3" size="0.04" rgba="0.2 0.2 0.2 1"/>
+          <site name="${n}_foot_site" type="sphere" pos="${f(dx * 0.08)} ${f(dy * 0.08)} -0.3" size="0.05" rgba="0 0 0 0"/>
+        </body>
+      </body>`).join('\n')}
+    </body>`,
+  after: `
+  <actuator>
+${legs.map(({ n }) => `    <position name="${n}_hip_pos" joint="${n}_hip" kp="60" ctrlrange="-0.6 0.6"/>
+    <position name="${n}_knee_pos" joint="${n}_knee" kp="80" ctrlrange="-0.6 0.8"/>`).join('\n')}
+  </actuator>
+  <sensor>
+    <accelerometer name="torso_accel" site="imu"/>
+    <gyro name="torso_gyro" site="imu"/>
+    <framepos name="torso_position" objtype="body" objname="torso"/>
+${legs.map(({ n }) => `    <touch name="${n}_contact" site="${n}_foot_site"/>`).join('\n')}
+  </sensor>
+  <keyframe>
+    <key name="stand" qpos="0 0 0.38 1 0 0 0 0 0 0 0 0 0 0 0"/>
+    <key name="crouch" qpos="0 0 0.3 1 0 0 0 0 0.5 0 0.5 0 0.5 0 0.5" ctrl="0 0.5 0 0.5 0 0.5 0 0.5"/>
+  </keyframe>`,
+});
+
+const bipedLeg = (side: string, y: number, rgba: string) => `
+      <body name="${side}_thigh" pos="0 ${y} 0" childclass="limb">
+        <joint name="${side}_hip" range="-1.2 1.2"/>
+        <geom name="${side}_thigh_geom" fromto="0 0 0 0 0 -0.45" size="0.045" rgba="${rgba}"/>
+        <body name="${side}_shin" pos="0 0 -0.45">
+          <joint name="${side}_knee" range="-2.4 0"/>
+          <geom name="${side}_shin_geom" fromto="0 0 0 0 0 -0.4" size="0.04" rgba="${rgba}"/>
+          <body name="${side}_foot" pos="0 0 -0.4">
+            <joint name="${side}_ankle" range="-0.8 0.8"/>
+            <geom name="${side}_foot_geom" fromto="-0.06 0 -0.04 0.16 0 -0.04" size="0.04" rgba="0.2 0.2 0.22 1" friction="1.5 0.02 0.001"/>
+            <site name="${side}_sole" type="capsule" fromto="-0.06 0 -0.05 0.16 0 -0.05" size="0.045" rgba="0 0 0 0"/>
+          </body>
+        </body>
+      </body>`;
+const planarBiped = scene({
+  model: 'planar_biped',
+  center: '0 0 0.8', extent: 2,
+  floorSize: 8,
+  defaults: `    <default class="limb"><joint type="hinge" axis="0 1 0" damping="2" armature="0.02"/><geom type="capsule" density="800"/></default>`,
+  world: `
+    <body name="torso" pos="0 0 0.96">
+      <joint name="root_x" type="slide" axis="1 0 0" damping="0" armature="0"/>
+      <joint name="root_z" type="slide" axis="0 0 1" damping="0" armature="0"/>
+      <joint name="root_pitch" type="hinge" axis="0 1 0" damping="0" armature="0"/>
+      <geom name="torso_geom" type="capsule" fromto="0 0 0.02 0 0 0.42" size="0.07" rgba="0.3 0.55 0.9 1" density="600"/>
+      <geom name="pelvis" type="capsule" fromto="0 -0.1 0 0 0.1 0" size="0.05" rgba="0.25 0.25 0.3 1" density="600"/>
+      <geom name="head" type="sphere" size="0.09" pos="0 0 0.55" rgba="0.95 0.85 0.7 1" density="400"/>
+      <site name="imu" pos="0 0 0.2" size="0.01"/>
+      <camera name="side_view" pos="0 -3 0" xyaxes="1 0 0 0 0 1" mode="trackcom"/>${bipedLeg('left', 0.09, '0.95 0.55 0.2 1')}${bipedLeg('right', -0.09, '0.9 0.35 0.3 1')}
+    </body>`,
+  after: `
+  <actuator>
+    <position name="left_hip_pos" joint="left_hip" kp="250" ctrlrange="-1.2 1.2"/>
+    <position name="left_knee_pos" joint="left_knee" kp="200" ctrlrange="-2.4 0"/>
+    <position name="left_ankle_pos" joint="left_ankle" kp="80" ctrlrange="-0.8 0.8"/>
+    <position name="right_hip_pos" joint="right_hip" kp="250" ctrlrange="-1.2 1.2"/>
+    <position name="right_knee_pos" joint="right_knee" kp="200" ctrlrange="-2.4 0"/>
+    <position name="right_ankle_pos" joint="right_ankle" kp="80" ctrlrange="-0.8 0.8"/>
+  </actuator>
+  <sensor>
+    <jointpos name="torso_pitch" joint="root_pitch"/>
+    <jointpos name="torso_height" joint="root_z"/>
+    <jointpos name="left_hip_angle" joint="left_hip"/>
+    <jointpos name="right_hip_angle" joint="right_hip"/>
+    <touch name="left_foot_contact" site="left_sole"/>
+    <touch name="right_foot_contact" site="right_sole"/>
+    <accelerometer name="torso_accel" site="imu"/>
+  </sensor>
+  <keyframe>
+    <key name="stand" qpos="0 0 0 0 0 0 0 0 0"/>
+    <key name="squat" qpos="0 -0.1 0 -0.5 1 -0.5 -0.5 1 -0.5"/>
+  </keyframe>`,
+});
+
+const parallelGripper = scene({
+  model: 'parallel_gripper',
+  center: '0 0 0.35', extent: 1.2,
+  defaults: `    <default class="gantry"><joint type="slide" damping="60" armature="0.1"/></default>
+    <default class="jaw"><joint type="slide" damping="5" armature="0.01" range="0 0.045"/><geom type="box" friction="2 0.05 0.001" rgba="0.2 0.2 0.22 1" mass="0.05"/></default>`,
+  world: `
+    <geom name="frame_l" type="box" size="0.02 0.6 0.02" pos="-0.6 0 1" rgba="0.5 0.5 0.55 1" contype="0" conaffinity="0"/>
+    <geom name="frame_r" type="box" size="0.02 0.6 0.02" pos="0.6 0 1" rgba="0.5 0.5 0.55 1" contype="0" conaffinity="0"/>
+${[[-0.6, -0.6], [-0.6, 0.6], [0.6, -0.6], [0.6, 0.6]].map(([x, y], i) => `    <geom name="frame_post_${i + 1}" type="cylinder" fromto="${x} ${y} 0 ${x} ${y} 1" size="0.02" rgba="0.45 0.45 0.5 1"/>`).join('\n')}
+    <body name="carriage" pos="0 0 0.6" childclass="gantry" gravcomp="1">
+      <joint name="gantry_x" axis="1 0 0" range="-0.45 0.45"/>
+      <joint name="gantry_y" axis="0 1 0" range="-0.45 0.45"/>
+      <joint name="gantry_z" axis="0 0 1" range="-0.52 0.3"/>
+      <geom name="carriage_block" type="box" size="0.04 0.09 0.03" rgba="0.95 0.55 0.15 1" mass="1"/>
+      <geom name="carriage_mast" type="cylinder" fromto="0 0 0.03 0 0 0.4" size="0.012" rgba="0.6 0.6 0.65 1" mass="0.1" contype="0" conaffinity="0"/>
+      <site name="tcp" pos="0 0 -0.1" size="0.008" rgba="1 0.2 0.2 1"/>
+      <body name="jaw_left" pos="0 0.06 -0.06" childclass="jaw" gravcomp="1">
+        <joint name="jaw_left_slide" axis="0 -1 0"/>
+        <geom name="jaw_left_geom" size="0.025 0.008 0.05"/>
+        <site name="jaw_left_pad" type="box" size="0.025 0.01 0.05" rgba="0 0 0 0"/>
+      </body>
+      <body name="jaw_right" pos="0 -0.06 -0.06" childclass="jaw" gravcomp="1">
+        <joint name="jaw_right_slide" axis="0 1 0"/>
+        <geom name="jaw_right_geom" size="0.025 0.008 0.05"/>
+        <site name="jaw_right_pad" type="box" size="0.025 0.01 0.05" rgba="0 0 0 0"/>
+      </body>
+    </body>
+    <body name="cube" pos="0 0 0.03">
+      <freejoint name="cube_free"/>
+      <geom name="cube_geom" type="box" size="0.03 0.03 0.03" rgba="0.3 0.8 0.4 1" mass="0.1" friction="1.5 0.05 0.001"/>
+    </body>
+    <body name="can" pos="0.25 0.15 0.05">
+      <freejoint name="can_free"/>
+      <geom name="can_geom" type="cylinder" size="0.03 0.05" rgba="0.9 0.3 0.3 1" mass="0.1" friction="1.5 0.05 0.001"/>
+    </body>
+    <body name="ball" pos="-0.25 -0.15 0.035">
+      <freejoint name="ball_free"/>
+      <geom name="ball_geom" type="sphere" size="0.035" rgba="0.3 0.5 0.95 1" mass="0.08" friction="1.5 0.05 0.001"/>
+    </body>
+    <geom name="tray" type="box" size="0.12 0.12 0.01" pos="0.3 -0.3 0.01" rgba="0.6 0.45 0.3 1"/>`,
+  after: `
+  <tendon>
+    <fixed name="grip_closure"><joint joint="jaw_left_slide" coef="1"/><joint joint="jaw_right_slide" coef="1"/></fixed>
+  </tendon>
+  <equality>
+    <joint name="jaw_mirror" joint1="jaw_right_slide" joint2="jaw_left_slide"/>
+  </equality>
+  <actuator>
+    <position name="move_x" joint="gantry_x" kp="600" ctrlrange="-0.45 0.45"/>
+    <position name="move_y" joint="gantry_y" kp="600" ctrlrange="-0.45 0.45"/>
+    <position name="move_z" joint="gantry_z" kp="800" ctrlrange="-0.52 0.3"/>
+    <position name="grip" tendon="grip_closure" kp="300" ctrlrange="0 0.09" forcerange="-20 20"/>
+  </actuator>
+  <sensor>
+    <jointpos name="height" joint="gantry_z"/>
+    <tendonpos name="grip_amount" tendon="grip_closure"/>
+    <touch name="left_jaw_touch" site="jaw_left_pad"/>
+    <touch name="right_jaw_touch" site="jaw_right_pad"/>
+    <framepos name="cube_position" objtype="body" objname="cube"/>
+  </sensor>`,
+});
+
+// ---------------------------------------------------------------------------
+// PHYSICS
+// ---------------------------------------------------------------------------
+
+function dominoPath(n: number) {
+  const x0 = -1.0, L1 = 1.08, R = 0.5, gap = 0.09;
+  const out: { x: number; y: number; yaw: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    const s = i * gap;
+    if (s < L1) out.push({ x: x0 + s, y: -R, yaw: 0 });
+    else if (s < L1 + Math.PI * R) {
+      const th = -Math.PI / 2 + (s - L1) / R;
+      out.push({ x: x0 + L1 + R * Math.cos(th), y: R * Math.sin(th), yaw: th + Math.PI / 2 });
+    } else {
+      const d = s - L1 - Math.PI * R;
+      out.push({ x: x0 + L1 - d, y: R, yaw: Math.PI });
+    }
+  }
+  return out;
+}
+const dominos = dominoPath(36);
+const dominoColors = ['0.95 0.3 0.25 1', '0.95 0.65 0.15 1', '0.95 0.9 0.25 1', '0.35 0.85 0.4 1', '0.25 0.6 0.95 1', '0.6 0.4 0.95 1'];
+const dominoChain = scene({
+  model: 'domino_chain',
+  center: '0 0 0.1', extent: 1.8,
+  elevation: -40,
+  world: `
+    <body name="pusher" pos="-1.12 -0.5 0.1">
+      <joint name="pusher_slide" type="slide" axis="1 0 0" range="0 0.2" damping="5"/>
+      <geom name="pusher_block" type="box" size="0.03 0.04 0.02" rgba="0.8 0.8 0.85 1" mass="0.3"/>
+      <geom name="pusher_rod" type="cylinder" fromto="-0.03 0 0 -0.2 0 0" size="0.008" rgba="0.6 0.6 0.65 1" mass="0.02"/>
+    </body>
+${dominos.map((d, i) => `    <body name="domino_${i + 1}" pos="${f(d.x)} ${f(d.y)} 0.07" quat="${quatYawPitch(d.yaw, 0)}">
+      <freejoint name="domino_${i + 1}_free"/>
+      <geom name="domino_${i + 1}_geom" type="box" size="0.008 0.035 0.07" rgba="${dominoColors[i % dominoColors.length]}" density="650"/>
+    </body>`).join('\n')}`,
+  after: `
+  <actuator>
+    <position name="push" joint="pusher_slide" kp="40" ctrlrange="0 0.2"/>
+  </actuator>
+  <sensor>
+    <jointpos name="pusher_position" joint="pusher_slide"/>
+    <framepos name="first_domino" objtype="body" objname="domino_1"/>
+    <framepos name="last_domino" objtype="body" objname="domino_${dominos.length}"/>
+  </sensor>`,
+});
+
+const pyramidBoxes: { x: number; y: number; z: number }[] = [];
+for (let row = 0; row < 6; row++) {
+  const count = 6 - row;
+  for (let k = 0; k < count; k++) {
+    pyramidBoxes.push({ x: 0, y: (k - (count - 1) / 2) * 0.102, z: 0.05 + row * 0.1 });
+  }
+}
+const pyramidColors = ['0.9 0.3 0.25 1', '0.95 0.6 0.2 1', '0.95 0.85 0.3 1', '0.35 0.8 0.4 1', '0.3 0.55 0.95 1', '0.65 0.4 0.9 1'];
+const boxPyramid = scene({
+  model: 'box_pyramid',
+  center: '0 0 0.6', extent: 1.8,
+  world: `
+    <geom name="crane_post" type="cylinder" fromto="-0.25 0.6 0 -0.25 0.6 1.55" size="0.03" rgba="0.35 0.35 0.4 1"/>
+    <geom name="crane_arm" type="cylinder" fromto="-0.25 0.6 1.55 -0.25 0 1.55" size="0.025" rgba="0.35 0.35 0.4 1"/>
+    <body name="wrecking_ball" pos="-0.25 0 1.5">
+      <joint name="swing" type="hinge" axis="0 1 0" damping="0.05"/>
+      <geom name="cable" type="capsule" fromto="0 0 0 0 0 -1.17" size="0.008" rgba="0.2 0.2 0.2 1" mass="0.1" contype="0" conaffinity="0"/>
+      <geom name="ball" type="sphere" pos="0 0 -1.3" size="0.13" rgba="0.25 0.25 0.28 1" mass="8"/>
+    </body>
+${pyramidBoxes.map((b, i) => `    <body name="block_${i + 1}" pos="${f(b.x)} ${f(b.y)} ${f(b.z)}">
+      <freejoint name="block_${i + 1}_free"/>
+      <geom name="block_${i + 1}_geom" type="box" size="0.05 0.05 0.05" rgba="${pyramidColors[Math.round(b.z * 10 - 0.5)]}" mass="0.3"/>
+    </body>`).join('\n')}`,
+  after: `
+  <actuator>
+    <motor name="swing_torque" joint="swing" ctrlrange="-80 80"/>
+  </actuator>
+  <sensor>
+    <jointpos name="swing_angle" joint="swing"/>
+    <jointvel name="swing_rate" joint="swing"/>
+    <framepos name="top_block" objtype="body" objname="block_${pyramidBoxes.length}"/>
+  </sensor>
+  <keyframe>
+    <key name="ready_to_swing" qpos="1.1 ${pyramidBoxes.map((b) => `${f(b.x)} ${f(b.y)} ${f(b.z)} 1 0 0 0`).join(' ')}"/>
+  </keyframe>`,
+});
+
+const pitRand = rng(7);
+const pitBalls: string[] = [];
+const pitColors = ['0.95 0.3 0.3 1', '0.3 0.8 0.4 1', '0.3 0.55 0.95 1', '0.95 0.85 0.25 1', '0.85 0.45 0.9 1'];
+{
+  let k = 0;
+  for (let iz = 0; iz < 4; iz++)
+    for (let ix = 0; ix < 5; ix++)
+      for (let iy = 0; iy < 5; iy++) {
+        k++;
+        const x = (ix - 2) * 0.16 + (pitRand() - 0.5) * 0.04;
+        const y = (iy - 2) * 0.16 + (pitRand() - 0.5) * 0.04;
+        const z = 0.35 + iz * 0.13 + pitRand() * 0.02;
+        pitBalls.push(`    <body name="ball_${k}" pos="${f(x)} ${f(y)} ${f(z)}">
+      <freejoint name="ball_${k}_free"/>
+      <geom name="ball_${k}_geom" type="sphere" size="0.05" rgba="${pitColors[k % pitColors.length]}" mass="0.05"/>
+    </body>`);
+      }
+}
+const ballPit = scene({
+  model: 'ball_pit',
+  center: '0 0 0.3', extent: 1.5,
+  world: `
+    <geom name="wall_px" type="box" size="0.02 0.52 0.2" pos="0.5 0 0.2" rgba="0.8 0.8 0.85 0.35"/>
+    <geom name="wall_nx" type="box" size="0.02 0.52 0.2" pos="-0.5 0 0.2" rgba="0.8 0.8 0.85 0.35"/>
+    <geom name="wall_py" type="box" size="0.52 0.02 0.2" pos="0 0.5 0.2" rgba="0.8 0.8 0.85 0.35"/>
+    <geom name="wall_ny" type="box" size="0.52 0.02 0.2" pos="0 -0.5 0.2" rgba="0.8 0.8 0.85 0.35"/>
+    <body name="stirrer" pos="0 0 0">
+      <joint name="stir" type="hinge" axis="0 0 1" damping="1"/>
+      <geom name="stir_shaft" type="cylinder" fromto="0 0 0.005 0 0 0.5" size="0.025" rgba="0.6 0.6 0.65 1" mass="2"/>
+      <geom name="paddle" type="box" size="0.4 0.015 0.07" pos="0 0 0.08" rgba="0.95 0.55 0.15 1" mass="2"/>
+    </body>
+${pitBalls.join('\n')}`,
+  after: `
+  <actuator>
+    <velocity name="stir_speed" joint="stir" kv="40" ctrlrange="-6 6"/>
+  </actuator>
+  <sensor>
+    <jointvel name="stirrer_rate" joint="stir"/>
+    <framepos name="ball_1_position" objtype="body" objname="ball_1"/>
+  </sensor>`,
+});
+
+const ropeN = 20;
+function ropeChain(i: number): string {
+  if (i > ropeN) return '';
+  const ind = '  '.repeat(i + 2);
+  const last = i === ropeN;
+  return `
+${ind}<body name="segment_${i}" pos="${i === 1 ? '0 0 -0.03' : '0.06 0 0'}">
+${ind}  <joint name="link_${i}" type="ball" damping="0.01" armature="0.001"/>
+${ind}  <geom name="segment_${i}_geom" type="capsule" fromto="0 0 0 0.06 0 0" size="0.012" rgba="${i % 2 ? '0.9 0.75 0.45 1' : '0.8 0.6 0.35 1'}" mass="0.02"/>${last ? `
+${ind}  <geom name="end_weight" type="sphere" pos="0.075 0 0" size="0.04" rgba="0.85 0.25 0.2 1" mass="0.3"/>
+${ind}  <site name="rope_tip" pos="0.075 0 0" size="0.01"/>` : ''}${ropeChain(i + 1)}
+${ind}</body>`;
+}
+const rope = scene({
+  model: 'rope_chain',
+  center: '0.4 0 1.1', extent: 1.6,
+  world: `
+    <geom name="gantry_beam" type="box" size="0.7 0.03 0.03" pos="0 0 1.86" rgba="0.4 0.4 0.45 1" contype="0" conaffinity="0"/>
+    <geom name="gantry_post_l" type="cylinder" fromto="-0.7 0 0 -0.7 0 1.86" size="0.025" rgba="0.35 0.35 0.4 1"/>
+    <geom name="gantry_post_r" type="cylinder" fromto="0.7 0 0 0.7 0 1.86" size="0.025" rgba="0.35 0.35 0.4 1"/>
+    <geom name="peg" type="cylinder" fromto="0.35 -0.3 1.2 0.35 0.3 1.2" size="0.03" rgba="0.3 0.6 0.95 1"/>
+    <body name="anchor" pos="0 0 1.8">
+      <joint name="shake" type="slide" axis="1 0 0" range="-0.6 0.6" damping="20"/>
+      <geom name="anchor_block" type="box" size="0.04 0.04 0.03" rgba="0.95 0.55 0.15 1" mass="0.5" contype="0" conaffinity="0"/>${ropeChain(1)}
+    </body>`,
+  after: `
+  <actuator>
+    <position name="shake_position" joint="shake" kp="400" ctrlrange="-0.6 0.6"/>
+  </actuator>
+  <sensor>
+    <jointpos name="anchor_position" joint="shake"/>
+    <framepos name="tip_position" objtype="site" objname="rope_tip"/>
+  </sensor>`,
+});
+
+const cloth = scene({
+  model: 'cloth_flex',
+  center: '0 0 0.7', extent: 1.4,
+  world: `
+    <geom name="post_l" type="cylinder" fromto="-0.3 0.33 0 -0.3 0.33 1.26" size="0.015" rgba="0.4 0.4 0.45 1"/>
+    <geom name="post_r" type="cylinder" fromto="0.3 0.33 0 0.3 0.33 1.26" size="0.015" rgba="0.4 0.4 0.45 1"/>
+    <body name="obstacle" pos="0 0 0.25">
+      <joint name="obstacle_lift" type="slide" axis="0 0 1" range="0 0.6" damping="50"/>
+      <geom name="obstacle_ball" type="sphere" size="0.18" rgba="0.3 0.6 0.95 1" mass="2"/>
+    </body>
+    <flexcomp name="cloth" type="grid" count="10 10 1" spacing="0.065 0.065 0.065" pos="0 0.035 1.25" radius="0.008" mass="0.3" dim="2" rgba="0.9 0.35 0.4 1">
+      <edge equality="true" damping="0.01"/>
+      <contact selfcollide="none" condim="3" solref="0.01 1"/>
+      <pin id="90 99"/>
+    </flexcomp>`,
+  after: `
+  <actuator>
+    <position name="lift_ball" joint="obstacle_lift" kp="400" ctrlrange="0 0.6"/>
+  </actuator>
+  <sensor>
+    <jointpos name="ball_height" joint="obstacle_lift"/>
+  </sensor>`,
+});
+
+const windViscosity = scene({
+  model: 'wind_and_drag',
+  option: 'density="1.2" viscosity="0.00002" wind="1.5 0 0"',
+  center: '0 0 1', extent: 2,
+  world: `
+    <geom name="wind_arrow_shaft" type="cylinder" fromto="-1.4 -0.8 1.6 -0.9 -0.8 1.6" size="0.015" rgba="0.6 0.85 1 0.6" contype="0" conaffinity="0"/>
+    <geom name="wind_arrow_head" type="capsule" fromto="-0.9 -0.8 1.6 -0.85 -0.8 1.6" size="0.04" rgba="0.6 0.85 1 0.6" contype="0" conaffinity="0"/>
+    <body name="winch" pos="0 0 0.05">
+      <joint name="winch_height" type="slide" axis="0 0 1" range="0 0.8" damping="50"/>
+      <geom name="winch_drum" type="box" size="0.06 0.06 0.05" rgba="0.4 0.4 0.45 1" mass="2"/>
+      <site name="tether_base" pos="0 0 0.05" size="0.01"/>
+    </body>
+    <body name="balloon" pos="0 0 1.2" gravcomp="1.6">
+      <freejoint name="balloon_free"/>
+      <geom name="balloon_geom" type="sphere" size="0.15" rgba="0.95 0.25 0.3 0.9" mass="0.008"/>
+      <site name="tether_top" pos="0 0 -0.15" size="0.008"/>
+    </body>
+    <body name="leaf" pos="0.4 0.4 1.8" euler="0.3 0.2 0">
+      <freejoint name="leaf_free"/>
+      <geom name="leaf_geom" type="box" size="0.06 0.04 0.002" rgba="0.4 0.8 0.3 1" mass="0.003" fluidshape="ellipsoid"/>
+    </body>
+    <body name="paper_ball" pos="0.4 0 1.8">
+      <freejoint name="paper_ball_free"/>
+      <geom name="paper_ball_geom" type="sphere" size="0.05" rgba="0.95 0.95 0.9 1" mass="0.005" fluidshape="ellipsoid"/>
+    </body>
+    <body name="steel_ball" pos="0.4 -0.4 1.8">
+      <freejoint name="steel_ball_free"/>
+      <geom name="steel_ball_geom" type="sphere" size="0.05" rgba="0.7 0.72 0.75 1" density="7800"/>
+    </body>`,
+  after: `
+  <tendon>
+    <spatial name="tether" limited="true" range="0 1.0" width="0.003" rgba="0.95 0.95 0.95 1">
+      <site site="tether_base"/>
+      <site site="tether_top"/>
+    </spatial>
+  </tendon>
+  <actuator>
+    <position name="winch_lift" joint="winch_height" kp="500" ctrlrange="0 0.8"/>
+  </actuator>
+  <sensor>
+    <framepos name="balloon_position" objtype="body" objname="balloon"/>
+    <framepos name="leaf_position" objtype="body" objname="leaf"/>
+    <framepos name="paper_position" objtype="body" objname="paper_ball"/>
+    <framepos name="steel_position" objtype="body" objname="steel_ball"/>
+    <tendonpos name="tether_length" tendon="tether"/>
+  </sensor>`,
+});
+
+const coneSegs = 12;
+const coneVerts = [
+  ...Array.from({ length: coneSegs }, (_, i) => {
+    const a = (2 * Math.PI * i) / coneSegs;
+    return `${f(0.055 * Math.cos(a))} ${f(0.055 * Math.sin(a))} 0`;
+  }),
+  '0 0 -0.055',
+].join('  ');
+const spinningTop = scene({
+  model: 'spinning_top_gyroscope',
+  option: 'integrator="RK4"',
+  timestep: 0.001,
+  center: '0.3 0 0.3', extent: 1.0,
+  assets: `
+    <mesh name="cone" vertex="${coneVerts}"/>
+    <texture name="top_stripes" type="cube" builtin="checker" rgb1="0.95 0.3 0.25" rgb2="0.95 0.9 0.8" width="64" height="64"/>
+    <material name="top_mat" texture="top_stripes" specular="0.5"/>`,
+  world: `
+    <body name="top" pos="0 0 0.07" quat="0.99719 0.07493 0 0">
+      <freejoint name="top_free"/>
+      <geom name="top_disc" type="cylinder" size="0.06 0.012" material="top_mat" density="2000"/>
+      <geom name="top_cone" type="mesh" mesh="cone" rgba="0.95 0.75 0.2 1" density="1000"/>
+      <geom name="top_stem" type="capsule" fromto="0 0 0 0 0 0.06" size="0.006" rgba="0.3 0.3 0.35 1"/>
+      <geom name="top_tip" type="sphere" pos="0 0 -0.058" size="0.004" rgba="0.2 0.2 0.2 1" friction="0.4 0.005 0.0001"/>
+      <site name="top_imu" pos="0 0 0" size="0.005"/>
+    </body>
+    <geom name="gimbal_stand" type="cylinder" fromto="0.6 0 0 0.6 0 0.22" size="0.02" rgba="0.35 0.35 0.4 1"/>
+    <geom name="gimbal_foot" type="cylinder" size="0.12 0.01" pos="0.6 0 0.01" rgba="0.3 0.3 0.33 1"/>
+    <body name="outer_ring" pos="0.6 0 0.45">
+      <joint name="gimbal_yaw" type="hinge" axis="0 0 1" damping="0.002"/>
+      <geom name="outer_pin" type="cylinder" fromto="0 0 -0.23 0 0 -0.2" size="0.01" rgba="0.6 0.6 0.65 1" contype="0" conaffinity="0" mass="0.02"/>${ring('outer_ring_seg', 0.2, 'xz', 16, '0.75 0.75 0.8 1')}
+      <body name="inner_ring">
+        <joint name="gimbal_pitch" type="hinge" axis="1 0 0" damping="0.002"/>
+        <geom name="inner_axle_l" type="cylinder" fromto="-0.2 0 0 -0.16 0 0" size="0.006" rgba="0.6 0.6 0.65 1" contype="0" conaffinity="0" mass="0.01"/>
+        <geom name="inner_axle_r" type="cylinder" fromto="0.16 0 0 0.2 0 0" size="0.006" rgba="0.6 0.6 0.65 1" contype="0" conaffinity="0" mass="0.01"/>
+        <geom name="offset_weight" type="sphere" pos="0 0.16 0" size="0.02" rgba="0.9 0.3 0.25 1" contype="0" conaffinity="0" mass="0.05"/>${ring('inner_ring_seg', 0.16, 'xy', 16, '0.95 0.75 0.25 1')}
+        <body name="rotor">
+          <joint name="rotor_spin" type="hinge" axis="0 0 1" damping="0.0001"/>
+          <geom name="rotor_disc" type="cylinder" size="0.12 0.015" rgba="0.25 0.5 0.95 1" contype="0" conaffinity="0" mass="0.8"/>
+          <geom name="rotor_mark" type="box" size="0.1 0.01 0.017" rgba="0.95 0.95 0.95 1" contype="0" conaffinity="0" mass="0.001"/>
+          <geom name="rotor_axle" type="cylinder" fromto="0 0 -0.16 0 0 0.16" size="0.005" rgba="0.6 0.6 0.65 1" contype="0" conaffinity="0" mass="0.01"/>
+        </body>
+      </body>
+    </body>`,
+  after: `
+  <actuator>
+    <motor name="rotor_motor" joint="rotor_spin" ctrlrange="-0.5 0.5"/>
+  </actuator>
+  <sensor>
+    <gyro name="top_angular_velocity" site="top_imu"/>
+    <framezaxis name="top_axis" objtype="xbody" objname="top"/>
+    <jointpos name="precession_angle" joint="gimbal_yaw"/>
+    <jointpos name="nutation_angle" joint="gimbal_pitch"/>
+    <jointvel name="rotor_rate" joint="rotor_spin"/>
+  </sensor>
+  <keyframe>
+    <key name="spinning" qpos="0 0 0.07 0.99719 0.07493 0 0 0 0 0" qvel="0 0 0 0 0 150 0 0 80"/>
+    <key name="fast_spin" qpos="0 0 0.07 0.99719 0.07493 0 0 0 0 0" qvel="0 0 0 0 0 250 0 0 150"/>
+  </keyframe>`,
+});
+
+// ---------------------------------------------------------------------------
+// ENVIRONMENT
+// ---------------------------------------------------------------------------
+
+const HF_N = 48;
+function terrainElevation(): string {
+  const vals: number[] = [];
+  for (let r = 0; r < HF_N; r++) {
+    for (let c = 0; c < HF_N; c++) {
+      const u = (c / (HF_N - 1)) * 2 - 1; // x in [-1,1]
+      const v = (r / (HF_N - 1)) * 2 - 1; // y in [-1,1]
+      const rad = Math.sqrt(u * u + v * v);
+      const ramp = Math.min(1, Math.max(0, (rad - 0.18) / 0.5));
+      const smooth = ramp * ramp * (3 - 2 * ramp);
+      const hills = 0.5 + 0.25 * Math.sin(5.1 * u + 0.7) * Math.cos(4.3 * v - 0.4) + 0.15 * Math.sin(11 * u * v + 1.3) + 0.1 * Math.cos(9 * v);
+      vals.push(Math.max(0, Math.min(1, hills)) * smooth + 0.12 * rad * rad);
+    }
+  }
+  const mx = Math.max(...vals);
+  return vals.map((x) => f(x / mx)).join(' ');
+}
+const terrainRover = rover('rover', '0 0 0.12');
+const hfieldTerrain = scene({
+  model: 'heightfield_terrain',
+  option: 'integrator="implicitfast"',
+  center: '0 0 0.3', extent: 4,
+  floor: false,
+  assets: `
+    <hfield name="hills" nrow="${HF_N}" ncol="${HF_N}" size="4 4 0.6 0.1" elevation="${terrainElevation()}"/>
+    <texture name="terrain_tex" type="2d" builtin="checker" rgb1="0.35 0.5 0.3" rgb2="0.3 0.42 0.25" width="512" height="512" mark="edge" markrgb="0.45 0.6 0.4"/>
+    <material name="terrain_mat" texture="terrain_tex" texrepeat="16 16" texuniform="false"/>`,
+  world: `
+    <geom name="terrain" type="hfield" hfield="hills" material="terrain_mat" condim="3" friction="1 0.02 0.001"/>
+    <geom name="fence_north" type="box" size="4.1 0.05 0.5" pos="0 4.05 0.4" rgba="0.6 0.75 0.9 0.25"/>
+    <geom name="fence_south" type="box" size="4.1 0.05 0.5" pos="0 -4.05 0.4" rgba="0.6 0.75 0.9 0.25"/>
+    <geom name="fence_east" type="box" size="0.05 4.1 0.5" pos="4.05 0 0.4" rgba="0.6 0.75 0.9 0.25"/>
+    <geom name="fence_west" type="box" size="0.05 4.1 0.5" pos="-4.05 0 0.4" rgba="0.6 0.75 0.9 0.25"/>
+    <geom name="ground_below" type="plane" size="6 6 0.05" pos="0 0 -0.1" rgba="0.2 0.25 0.2 1"/>${terrainRover.body}
+${[[1.2, 0.5], [-1.0, 1.4], [0.6, -1.6], [-1.8, -0.8], [2.2, 1.8], [-0.4, -2.4]].map(([x, y], i) => `    <body name="boulder_${i + 1}" pos="${x} ${y} 1.2">
+      <freejoint name="boulder_${i + 1}_free"/>
+      <geom name="boulder_${i + 1}_geom" type="sphere" size="${f(0.08 + 0.03 * (i % 3))}" rgba="${['0.95 0.4 0.3 1', '0.3 0.6 0.95 1', '0.95 0.85 0.3 1'][i % 3]}" mass="0.5"/>
+    </body>`).join('\n')}`,
+  after: `
+  <tendon>${terrainRover.tendon}
+  </tendon>
+  <actuator>${terrainRover.actuator}
+  </actuator>
+  <sensor>${terrainRover.sensor}
+  </sensor>`,
+});
+
+const courseRover = rover('rover', '-2.2 0 0.12', '0.3 0.7 0.95 1');
+const stairs = Array.from({ length: 6 }, (_, i) =>
+  `    <geom name="stair_${i + 1}" type="box" size="0.12 0.5 ${f(0.02 * (i + 1))}" pos="${f(1.2 + i * 0.24)} 1.2 ${f(0.02 * (i + 1))}" rgba="${i % 2 ? '0.75 0.7 0.6 1' : '0.65 0.6 0.5 1'}"/>`).join('\n');
+const bumps = Array.from({ length: 4 }, (_, i) =>
+  `    <geom name="speed_bump_${i + 1}" type="cylinder" size="0.025 0.5" pos="${f(-1.5 + i * 0.45)} 0 0" euler="1.5708 0 0" rgba="0.95 0.8 0.2 1"/>`).join('\n');
+const obstacleCourse = scene({
+  model: 'obstacle_course',
+  option: 'integrator="implicitfast"',
+  center: '0 0 0.2', extent: 3.5,
+  floorSize: 4,
+  world: `${courseRover.body}
+${bumps}
+    <geom name="ramp_up" type="box" size="0.5 0.4 0.02" pos="0.6117 -0.2 0.0698" euler="0 -0.18 0" rgba="0.6 0.4 0.3 1"/>
+    <geom name="platform" type="box" size="0.4 0.4 0.0895" pos="1.5 -0.2 0.0895" rgba="0.55 0.55 0.6 1"/>
+    <geom name="ramp_down" type="box" size="0.5 0.4 0.02" pos="2.3883 -0.2 0.0698" euler="0 0.18 0" rgba="0.6 0.4 0.3 1"/>
+${stairs}
+    <geom name="seesaw_pivot" type="cylinder" size="0.06 0.45" pos="0 -1.6 0.06" euler="1.5708 0 0" rgba="0.4 0.4 0.45 1"/>
+    <body name="seesaw" pos="0 -1.6 0.14">
+      <joint name="seesaw_tilt" type="hinge" axis="0 1 0" range="-0.3 0.3" damping="2"/>
+      <geom name="seesaw_plank" type="box" size="0.9 0.4 0.02" rgba="0.8 0.5 0.25 1" mass="3"/>
+    </body>
+${[[-0.4, 1.2], [-0.1, 1.5], [0.2, 1.0], [-0.6, 1.7]].map(([x, y], i) => `    <body name="cone_${i + 1}" pos="${x} ${y} 0.1">
+      <freejoint name="cone_${i + 1}_free"/>
+      <geom name="cone_${i + 1}_base" type="box" size="0.06 0.06 0.01" pos="0 0 -0.09" rgba="0.95 0.45 0.1 1" mass="0.05"/>
+      <geom name="cone_${i + 1}_body" type="cylinder" size="0.035 0.09" rgba="0.95 0.45 0.1 1" mass="0.05"/>
+    </body>`).join('\n')}
+    <body name="soccer_ball" pos="-1.8 -1.0 0.12">
+      <freejoint name="soccer_ball_free"/>
+      <geom name="soccer_ball_geom" type="sphere" size="0.11" rgba="0.95 0.95 0.95 1" mass="0.4"/>
+    </body>`,
+  after: `
+  <tendon>${courseRover.tendon}
+  </tendon>
+  <actuator>${courseRover.actuator}
+  </actuator>
+  <sensor>${courseRover.sensor}
+    <jointpos name="seesaw_angle" joint="seesaw_tilt"/>
+  </sensor>`,
+});
+
+const tableRoom = scene({
+  model: 'table_room',
+  center: '0 0 0.8', extent: 2.6,
+  floorSize: 2.5,
+  assets: `
+    <texture name="wood_tex" type="2d" builtin="flat" rgb1="0.55 0.38 0.22" mark="random" random="0.2" markrgb="0.45 0.3 0.18" width="256" height="256"/>
+    <material name="wood" texture="wood_tex" texrepeat="3 3" specular="0.2"/>
+    <material name="wall" rgba="0.85 0.83 0.78 1" specular="0.05"/>
+    <material name="ceramic" rgba="0.95 0.95 0.97 1" specular="0.6" shininess="0.8"/>
+    <material name="cabinet" rgba="0.35 0.45 0.55 1" specular="0.3"/>`,
+  world: `
+    <light name="ceiling_lamp" pos="0 0 2.4" dir="0 0 -1" diffuse="0.6 0.58 0.5" cutoff="70" castshadow="true"/>
+    <camera name="room_view" pos="2.2 -2.2 1.9" xyaxes="0.707 0.707 0 -0.35 0.35 0.87"/>
+    <geom name="wall_back" type="box" size="2.5 0.05 1.25" pos="0 2.5 1.25" material="wall"/>
+    <geom name="wall_left" type="box" size="0.05 2.5 1.25" pos="-2.5 0 1.25" material="wall"/>
+    <geom name="table_top" type="box" size="0.7 0.45 0.025" pos="0 0 0.75" material="wood"/>
+${[[-0.62, -0.38], [0.62, -0.38], [-0.62, 0.38], [0.62, 0.38]].map(([x, y], i) => `    <geom name="table_leg_${i + 1}" type="box" size="0.03 0.03 0.36" pos="${x} ${y} 0.36" material="wood"/>`).join('\n')}
+    <body name="chair" pos="0 -0.8 0.25">
+      <freejoint name="chair_free"/>
+      <geom name="chair_seat" type="box" size="0.22 0.22 0.02" pos="0 0 0.2" material="wood" mass="2"/>
+      <geom name="chair_back" type="box" size="0.22 0.02 0.25" pos="0 -0.2 0.45" material="wood" mass="1"/>
+${[[-0.19, -0.19], [0.19, -0.19], [-0.19, 0.19], [0.19, 0.19]].map(([x, y], i) => `      <geom name="chair_leg_${i + 1}" type="box" size="0.02 0.02 0.11" pos="${x} ${y} 0.07" material="wood" mass="0.2"/>`).join('\n')}
+    </body>
+    <body name="mug" pos="-0.3 0.1 0.835">
+      <freejoint name="mug_free"/>
+      <geom name="mug_body" type="cylinder" size="0.04 0.055" material="ceramic" mass="0.25"/>
+      <geom name="mug_handle" type="capsule" fromto="0.05 0 0.03 0.05 0 -0.03" size="0.012" material="ceramic" mass="0.02"/>
+    </body>
+    <body name="plate" pos="0.1 -0.15 0.786">
+      <freejoint name="plate_free"/>
+      <geom name="plate_geom" type="cylinder" size="0.11 0.008" material="ceramic" mass="0.3"/>
+    </body>
+    <body name="apple" pos="0.1 -0.15 0.84">
+      <freejoint name="apple_free"/>
+      <geom name="apple_geom" type="ellipsoid" size="0.04 0.04 0.036" rgba="0.85 0.12 0.1 1" mass="0.15"/>
+      <geom name="apple_stem" type="capsule" fromto="0 0 0.035 0.005 0 0.05" size="0.003" rgba="0.35 0.25 0.1 1" mass="0.001"/>
+    </body>
+${[['book_red', '0.8 0.2 0.2 1', 0.83], ['book_blue', '0.2 0.35 0.8 1', 0.87], ['book_green', '0.2 0.6 0.3 1', 0.91]].map(([n, c, z], i) => `    <body name="${n}" pos="${f(0.45 + 0.01 * i)} 0.2 ${z}" euler="0 0 ${f(0.15 * i)}">
+      <freejoint name="${n}_free"/>
+      <geom name="${n}_geom" type="box" size="0.1 0.07 0.018" rgba="${c}" mass="0.4"/>
+    </body>`).join('\n')}
+    <body name="ball" pos="-0.5 -0.25 0.81">
+      <freejoint name="ball_free"/>
+      <geom name="ball_geom" type="sphere" size="0.035" rgba="0.95 0.8 0.2 1" mass="0.06"/>
+    </body>
+    <geom name="cabinet_left" type="box" size="0.02 0.25 0.4" pos="-2.0 1.6 0.4" material="cabinet"/>
+    <geom name="cabinet_right" type="box" size="0.02 0.25 0.4" pos="-1.3 1.6 0.4" material="cabinet"/>
+    <geom name="cabinet_top" type="box" size="0.37 0.25 0.02" pos="-1.65 1.6 0.82" material="cabinet"/>
+    <geom name="cabinet_bottom" type="box" size="0.37 0.25 0.02" pos="-1.65 1.6 0.02" material="cabinet"/>
+    <geom name="cabinet_shelf" type="box" size="0.33 0.25 0.01" pos="-1.65 1.6 0.4" material="cabinet"/>
+    <geom name="cabinet_back" type="box" size="0.37 0.02 0.4" pos="-1.65 1.85 0.4" material="cabinet"/>
+    <body name="drawer" pos="-1.65 1.58 0.6">
+      <joint name="drawer_slide" type="slide" axis="0 -1 0" range="0 0.35" damping="10"/>
+      <geom name="drawer_front" type="box" size="0.32 0.015 0.17" pos="0 -0.24 0" rgba="0.55 0.65 0.75 1" mass="0.5"/>
+      <geom name="drawer_handle" type="capsule" fromto="-0.08 -0.27 0 0.08 -0.27 0" size="0.012" rgba="0.8 0.8 0.85 1" mass="0.05"/>
+      <geom name="drawer_floor" type="box" size="0.31 0.22 0.008" pos="0 0 -0.15" rgba="0.45 0.55 0.65 1" mass="0.3"/>
+      <geom name="drawer_side_l" type="box" size="0.008 0.22 0.05" pos="-0.3 0 -0.1" rgba="0.45 0.55 0.65 1" mass="0.1"/>
+      <geom name="drawer_side_r" type="box" size="0.008 0.22 0.05" pos="0.3 0 -0.1" rgba="0.45 0.55 0.65 1" mass="0.1"/>
+    </body>
+    <body name="cabinet_door" pos="-1.98 1.33 0.21">
+      <joint name="door_hinge" type="hinge" axis="0 0 1" range="-1.8 0" damping="2"/>
+      <geom name="door_panel" type="box" size="0.165 0.012 0.17" pos="0.165 0 0" rgba="0.55 0.65 0.75 1" mass="0.6"/>
+      <geom name="door_knob" type="sphere" size="0.015" pos="0.29 -0.03 0" rgba="0.8 0.8 0.85 1" mass="0.02"/>
+    </body>`,
+  after: `
+  <actuator>
+    <position name="open_drawer" joint="drawer_slide" kp="200" ctrlrange="0 0.35"/>
+    <position name="open_door" joint="door_hinge" kp="20" ctrlrange="-1.8 0"/>
+  </actuator>
+  <sensor>
+    <jointpos name="drawer_opening" joint="drawer_slide"/>
+    <jointpos name="door_angle" joint="door_hinge"/>
+    <framepos name="ball_position" objtype="body" objname="ball"/>
+  </sensor>`,
+});
+
+// ---------------------------------------------------------------------------
+// registry
+// ---------------------------------------------------------------------------
+
+export const BUILTIN_ASSETS: BuiltinAsset[] = [
+  // basic
+  {
+    id: 'primitives-showcase', name: '기본 도형 낙하', nameEn: 'Primitive Shapes Drop', category: 'basic',
+    description: '구, 캡슐, 타원체, 원기둥, 박스, 인라인 메시(사면체·삼각기둥)가 경사로와 바닥으로 떨어집니다. Ctrl+드래그로 도형을 집어 던져 보세요.',
+    tags: ['도형', 'geom', '낙하', 'mesh'],
+    features: ['sphere/capsule/ellipsoid/cylinder/box geom', 'inline convex mesh', 'free joint', 'framepos sensor', 'framelinvel sensor'],
+    xml: primitivesShowcase,
+  },
+  {
+    id: 'friction-ramp', name: '마찰 경사로', nameEn: 'Friction Ramp', category: 'basic',
+    description: '마찰계수가 다른 네 상자(얼음 0.1 ~ 고무 0.8)가 놓인 판을 기울입니다. ramp_angle 슬라이더를 천천히 올리며 어떤 상자부터 미끄러지는지 관찰하세요.',
+    tags: ['마찰', 'friction', '경사면'],
+    features: ['geom friction', 'hinge joint', 'position actuator', 'framepos sensor'],
+    xml: frictionRamp,
+  },
+  {
+    id: 'bouncing-balls', name: '튀는 공 (반발 계수)', nameEn: 'Bouncing Balls', category: 'basic',
+    description: '같은 높이에서 떨어진 다섯 공이 solref/solimp 설정에 따라 다르게 튑니다. 그래프 패널에서 각 공의 높이(z)를 비교해 보세요.',
+    tags: ['반발', 'restitution', 'solref', 'solimp', '접촉'],
+    features: ['solref (direct stiffness/damping)', 'solimp', 'geom priority', 'framepos sensor'],
+    xml: bouncingBalls,
+  },
+  {
+    id: 'materials-showcase', name: '재질과 색상', nameEn: 'Materials & Colors', category: 'basic',
+    description: '금속, 무광, 유리(투명), 발광, 체커/그라디언트/노이즈 텍스처 재질이 회전 무대 위에 놓여 있습니다. turntable_speed 슬라이더로 무대를 돌려 반사와 조명을 확인하세요.',
+    tags: ['재질', 'material', 'texture', '렌더링'],
+    features: ['material specular/shininess/reflectance/emission', 'builtin checker/gradient/flat texture', 'rgba alpha', 'velocity actuator'],
+    xml: materialsShowcase,
+  },
+  // mechanism
+  {
+    id: 'simple-pendulum', name: '단진자', nameEn: 'Simple Pendulum', category: 'mechanism',
+    description: '힌지 하나로 매달린 기본 진자입니다. 키프레임 "horizontal"로 시작해 각도 그래프를 보거나 torque 슬라이더로 직접 흔들어 보세요.',
+    tags: ['진자', 'pendulum', 'hinge'],
+    features: ['hinge joint', 'motor actuator', 'jointpos/jointvel sensor', 'keyframe'],
+    xml: simplePendulum,
+  },
+  {
+    id: 'double-pendulum', name: '이중 진자', nameEn: 'Double Pendulum', category: 'mechanism',
+    description: '두 링크로 이루어진 혼돈계 진자입니다. "chaotic" 키프레임에서 시작해 초기값을 조금씩 바꾸면 궤적이 완전히 달라지는 것을 확인하세요.',
+    tags: ['진자', '혼돈', 'chaos', 'hinge'],
+    features: ['nested hinge joints', 'motor actuator', 'jointpos sensor', 'framepos sensor', 'keyframe'],
+    xml: doublePendulum,
+  },
+  {
+    id: 'cart-pole', name: '카트폴 (도립진자)', nameEn: 'Cart-Pole', category: 'mechanism',
+    description: '레일 위 카트에 막대가 힌지로 연결된 고전 제어 문제입니다. cart_force 슬라이더로 막대가 쓰러지지 않게 균형을 잡아 보세요.',
+    tags: ['도립진자', 'cartpole', '제어', 'slide'],
+    features: ['slide joint', 'hinge joint', 'joint range', 'motor actuator', 'jointpos/jointvel sensor', 'keyframe'],
+    xml: cartPole,
+  },
+  {
+    id: 'four-bar-linkage', name: '4절 링크', nameEn: 'Four-Bar Linkage', category: 'mechanism',
+    description: '크랭크-로커형 4절 링크로, 열린 체인을 equality connect 구속으로 닫았습니다. crank_speed를 올리고 노란 커플러 점의 궤적(coupler_curve)을 그래프로 보세요.',
+    tags: ['링크', 'linkage', '폐루프', 'equality'],
+    features: ['equality connect (closed loop)', 'hinge joint', 'velocity actuator', 'framepos sensor'],
+    xml: fourBar,
+  },
+  {
+    id: 'slider-crank', name: '슬라이더-크랭크', nameEn: 'Slider-Crank', category: 'mechanism',
+    description: '엔진 피스톤처럼 회전 운동을 직선 왕복 운동으로 바꾸는 기구입니다. crank_speed를 조절하며 piston_position이 사인파와 어떻게 다른지 확인하세요.',
+    tags: ['크랭크', '피스톤', 'slider-crank', 'equality'],
+    features: ['equality connect', 'slide joint', 'hinge joint', 'velocity actuator', 'jointpos sensor'],
+    xml: sliderCrank,
+  },
+  {
+    id: 'gear-train', name: '기어 트레인', nameEn: 'Gear Train', category: 'mechanism',
+    description: '세 기어가 equality joint(polycoef)로 기어비 2:1, 2:3으로 결합되고, 다이얼은 fixed tendon 구속으로 출력축에 연결됩니다. input_speed를 바꾸며 각 기어 속도를 비교하세요.',
+    tags: ['기어', 'gear', '커플링', 'tendon'],
+    features: ['equality joint (polycoef)', 'fixed tendon', 'equality tendon', 'velocity actuator', 'jointvel sensor'],
+    xml: gearTrain,
+  },
+  {
+    id: 'newtons-cradle', name: '뉴턴의 요람', nameEn: "Newton's Cradle", category: 'mechanism',
+    description: '다섯 강철 구가 매달린 운동량 전달 장치입니다. "lift_one", "lift_two" 키프레임을 불러와 반대편에서 튀어나오는 공의 개수를 관찰하세요.',
+    tags: ['운동량', '충돌', 'cradle', '진자'],
+    features: ['hinge joint', 'stiff contact solref', 'condim=1 frictionless', 'motor actuator', 'keyframe'],
+    xml: newtonsCradle,
+  },
+  {
+    id: 'spring-damper', name: '스프링-댐퍼', nameEn: 'Spring-Damper', category: 'mechanism',
+    description: '같은 스프링에 감쇠만 다른 세 질량(부족/임계/과감쇠)입니다. "pulled_down" 키프레임에서 놓아 세 응답 곡선을 그래프로 비교하세요.',
+    tags: ['스프링', '감쇠', 'damping', '진동'],
+    features: ['joint stiffness', 'joint damping', 'slide joint', 'spatial tendon (visual)', 'motor actuator', 'keyframe'],
+    xml: springDamper,
+  },
+  {
+    id: 'pulley-tendon', name: '도르래 (애트우드 기계)', nameEn: 'Pulley / Atwood Machine', category: 'mechanism',
+    description: '공간 텐던이 원기둥 도르래를 감아 무게가 다른 두 추를 잇습니다. lift_light_mass 슬라이더로 가벼운 추를 당기며 rope_length가 일정하게 유지되는지 보세요.',
+    tags: ['도르래', 'pulley', 'tendon', '로프'],
+    features: ['spatial tendon', 'cylinder wrapping (sidesite)', 'tendon limit', 'slide joint', 'tendonpos sensor'],
+    xml: pulleySystem,
+  },
+  // robot
+  {
+    id: 'planar-arm-2link', name: '2링크 평면 로봇팔', nameEn: '2-Link Planar Arm', category: 'robot',
+    description: '어깨와 팔꿈치 두 관절의 수직 평면 로봇팔로, 위치 액추에이터로 제어합니다. 슬라이더로 끝점을 초록색 목표(mocap) 위치로 옮겨 보세요.',
+    tags: ['로봇팔', 'arm', '위치제어', 'mocap'],
+    features: ['position actuator', 'joint damping/armature', 'mocap body', 'framepos sensor', 'actuatorfrc sensor', 'keyframe'],
+    xml: planarArm,
+  },
+  {
+    id: 'arm-6dof-gripper', name: '6축 로봇팔 + 그리퍼', nameEn: '6-DOF Arm with Gripper', category: 'robot',
+    description: '6자유도 관절형 로봇팔과 2지 그리퍼, 테이블 위 블록 세 개입니다. "home" 키프레임에서 시작해 관절 슬라이더와 gripper로 블록을 집어 올려 보세요.',
+    tags: ['로봇팔', '그리퍼', 'manipulator', 'pick&place'],
+    features: ['6 hinge joints', 'position actuator', 'gravcomp', 'equality joint (finger mirror)', 'touch sensor', 'keyframe'],
+    xml: arm6dof,
+  },
+  {
+    id: 'diff-drive-robot', name: '차동 구동 로봇', nameEn: 'Differential-Drive Robot', category: 'robot',
+    description: '두 바퀴와 캐스터로 움직이는 이동 로봇입니다. left_speed/right_speed를 다르게 주어 회전하고 장애물 상자를 밀어 보세요.',
+    tags: ['모바일', '바퀴', 'mobile robot', 'velocity'],
+    features: ['free joint', 'velocity actuator', 'caster (condim=1)', 'accelerometer', 'gyro', 'tracking camera'],
+    xml: diffDrive,
+  },
+  {
+    id: 'quadruped', name: '4족 보행 로봇', nameEn: 'Quadruped', category: 'robot',
+    description: '고관절과 무릎 8개 관절을 가진 개미형 4족 로봇입니다. 무릎 슬라이더로 몸을 낮추거나 "crouch" 키프레임을 적용하고 발 접촉 센서를 그래프로 확인하세요.',
+    tags: ['보행', '4족', 'quadruped', 'legged'],
+    features: ['free joint', '8 hinge joints', 'position actuator', 'touch sensor', 'accelerometer', 'gyro', 'keyframe'],
+    xml: quadruped,
+  },
+  {
+    id: 'planar-biped', name: '2D 이족 보행 로봇', nameEn: 'Planar Biped', category: 'robot',
+    description: '시상면(x-z)에 구속된 7링크 이족 로봇으로 엉덩이·무릎·발목에 위치 액추에이터가 있습니다. 균형을 유지하며 "squat" 자세를 만들거나 한 발을 들어 보세요.',
+    tags: ['이족', 'biped', 'walker', '보행'],
+    features: ['planar root (slide x/z + hinge)', 'position actuator', 'touch sensor', 'accelerometer', 'keyframe'],
+    xml: planarBiped,
+  },
+  {
+    id: 'parallel-gripper', name: '평행 그리퍼 갠트리', nameEn: 'Parallel-Jaw Gripper', category: 'robot',
+    description: 'XYZ 갠트리에 달린 평행 그리퍼로 큐브·캔·공을 집을 수 있습니다. move_z로 내려가 grip으로 잡은 뒤 들어 올려 트레이에 옮겨 보세요.',
+    tags: ['그리퍼', 'gripper', 'gantry', 'grasp'],
+    features: ['slide joints', 'fixed tendon actuator', 'equality joint', 'gravcomp', 'touch sensor'],
+    xml: parallelGripper,
+  },
+  // physics
+  {
+    id: 'domino-chain', name: '도미노', nameEn: 'Domino Chain', category: 'physics',
+    description: 'U자 경로를 따라 늘어선 도미노 36개입니다. push 슬라이더를 올려 첫 도미노를 밀고 연쇄 반응을 지켜보세요.',
+    tags: ['도미노', 'domino', '연쇄', '충돌'],
+    features: ['many free bodies', 'box contacts', 'position actuator', 'framepos sensor'],
+    xml: dominoChain,
+  },
+  {
+    id: 'box-pyramid', name: '상자 피라미드와 철거 공', nameEn: 'Box Pyramid & Wrecking Ball', category: 'physics',
+    description: '21개 상자로 쌓은 피라미드 옆에 철거용 진자 공이 있습니다. "ready_to_swing" 키프레임을 적용하면 공이 피라미드를 무너뜨립니다.',
+    tags: ['적층', 'stacking', '충돌', '진자'],
+    features: ['box stacking', 'free joint', 'hinge joint', 'motor actuator', 'keyframe'],
+    xml: boxPyramid,
+  },
+  {
+    id: 'ball-pit', name: '볼풀', nameEn: 'Ball Pit', category: 'physics',
+    description: '투명 상자 안에 공 100개가 쏟아지고 가운데 회전 날개가 있습니다. stir_speed로 날개를 돌려 공들을 휘저어 보세요.',
+    tags: ['입자', '다물체', 'ball pit', '접촉'],
+    features: ['100 free bodies', 'sphere contacts', 'velocity actuator', 'transparent rgba'],
+    xml: ballPit,
+  },
+  {
+    id: 'rope-chain', name: '로프 (캡슐 체인)', nameEn: 'Rope (Capsule Chain)', category: 'physics',
+    description: '볼 조인트로 이어진 캡슐 20개로 만든 로프가 수평에서 떨어져 막대에 걸립니다. shake_position 슬라이더로 매단 점을 흔들어 파동을 만들어 보세요.',
+    tags: ['로프', 'rope', 'ball joint', '체인'],
+    features: ['ball joint', 'deep body nesting', 'slide joint', 'position actuator', 'framepos sensor'],
+    xml: rope,
+  },
+  {
+    id: 'cloth-flex', name: '천 (flexcomp)', nameEn: 'Cloth (flexcomp)', category: 'physics',
+    description: '두 모서리가 고정된 10×10 flex 천이 공 위로 늘어집니다. lift_ball 슬라이더로 공을 들어 올려 천이 밀려 올라가는 모습을 보세요.',
+    tags: ['천', 'cloth', 'flex', '연체'],
+    features: ['flexcomp grid (dim=2)', 'edge equality', 'pin', 'flex contact', 'position actuator'],
+    xml: cloth,
+  },
+  {
+    id: 'wind-viscosity', name: '바람과 공기 저항', nameEn: 'Wind & Air Drag', category: 'physics',
+    description: '공기 밀도·점성·바람(+x)이 설정된 장면입니다. gravcomp(1.6)로 헬륨처럼 떠오르는 풍선은 줄에 묶여 바람에 날리고, 나뭇잎·종이공·쇠공은 낙하 속도가 다릅니다.',
+    tags: ['바람', 'wind', '유체', '공기저항', 'drag'],
+    features: ['option density/viscosity/wind', 'fluidshape ellipsoid', 'body gravcomp > 1 (lift)', 'spatial tendon limit', 'position actuator'],
+    xml: windViscosity,
+  },
+  {
+    id: 'spinning-top', name: '팽이와 자이로스코프', nameEn: 'Spinning Top & Gyroscope', category: 'physics',
+    description: '기울어진 채 회전하는 팽이와 짐벌에 장착된 자이로스코프입니다. "spinning" 키프레임으로 시작해 세차 운동(precession_angle)을 관찰하세요.',
+    tags: ['팽이', '자이로', 'gyroscope', '세차운동'],
+    features: ['initial qvel via keyframe', 'RK4 integrator', 'gimbal (nested hinges)', 'inline cone mesh', 'gyro sensor', 'framezaxis sensor'],
+    xml: spinningTop,
+  },
+  // environment
+  {
+    id: 'hfield-terrain', name: '높이맵 지형', nameEn: 'Heightfield Terrain', category: 'environment',
+    description: '인라인 elevation 데이터로 만든 언덕 지형 위에 4륜 로버와 바위 공들이 있습니다. 좌우 바퀴 속도를 조절해 언덕을 오르내려 보세요.',
+    tags: ['지형', 'heightfield', 'terrain', '로버'],
+    features: ['hfield (inline elevation)', 'free joint', 'fixed tendon velocity actuator', 'accelerometer', 'gyro'],
+    xml: hfieldTerrain,
+  },
+  {
+    id: 'obstacle-course', name: '장애물 코스', nameEn: 'Obstacle Course', category: 'environment',
+    description: '과속방지턱, 경사로와 플랫폼, 계단, 시소, 콘이 놓인 코스와 4륜 로버입니다. 로버를 몰아 경사로를 오르고 시소를 건너 보세요.',
+    tags: ['장애물', '계단', 'obstacle', '로버'],
+    features: ['static geoms (stairs/ramps)', 'hinge seesaw', 'fixed tendon velocity actuator', 'tracking camera'],
+    xml: obstacleCourse,
+  },
+  {
+    id: 'table-room', name: '방과 테이블', nameEn: 'Room & Table Scene', category: 'environment',
+    description: '테이블 위에 머그잔·접시·사과·책이 있고 서랍과 문이 달린 수납장이 있는 실내 장면입니다. open_drawer/open_door 슬라이더로 열고 Ctrl+드래그로 물건을 옮겨 보세요.',
+    tags: ['실내', 'room', '가구', '조작'],
+    features: ['static scene geometry', 'free bodies', 'slide drawer', 'hinge door', 'position actuator', 'spot light', 'fixed camera'],
+    xml: tableRoom,
+  },
+];
