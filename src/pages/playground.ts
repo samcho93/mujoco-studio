@@ -23,6 +23,44 @@ function control(model, data, t) {
   }
 }`,
   },
+  tortoise: {
+    label: '로봇 거북이 걷기',
+    code: `// 에셋 라이브러리의 "로봇 거북이"용 걷기 컨트롤러 (영상과 같은 측면순서 걸음)
+// 한 번에 다리 하나만 들고, 순서: 왼뒤 → 왼앞 → 오른뒤 → 오른앞, 한 주기 4초
+const PERIOD = 4.0, SWING = 0.25;
+const OFFSET = { hind_l: 0.0, front_l: 0.25, hind_r: 0.5, front_r: 0.75 };
+const FRONT_STRIDE = 0.30, FRONT_LIFT = 0.40;   // 앞다리: 어깨 yaw 진폭, 들기
+const HIND_STRIDE = 0.30, HIND_LIFT = 0.45, HIND_ABDUCT = 0.15; // 뒷다리
+// 액추에이터 순서: 앞왼(yaw,pitch,elbow) 앞오른(…) 뒤왼(swing,abduct,knee) 뒤오른(…) 목(yaw,pitch,extend)
+const IDX = { front_l: 0, front_r: 3, hind_l: 6, hind_r: 9 };
+
+function phase(t, leg) {           // [앞뒤 -1..1, 들기 0..1]
+  const u = ((t / PERIOD) + OFFSET[leg]) % 1;
+  if (u < SWING) { const s = u / SWING; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; }
+  const s = (u - SWING) / (1 - SWING);
+  return [1 - 2 * s, 0];
+}
+
+function control(model, data, t) {
+  if (model.nu !== 15) return;     // 로봇 거북이 모델이 아니면 아무것도 하지 않음
+  const ramp = Math.min(1, t / 1.5);
+  for (const leg of ['front_l', 'front_r']) {
+    const side = leg.endsWith('_l') ? 1 : -1, [fwd, lift] = phase(t, leg), i = IDX[leg];
+    data.ctrl[i] = -side * FRONT_STRIDE * fwd * ramp;  // 어깨 yaw: 발 앞뒤
+    data.ctrl[i + 1] = -FRONT_LIFT * lift * ramp;      // 어깨 pitch: 위팔 들기
+    data.ctrl[i + 2] = FRONT_LIFT * lift * ramp;       // 팔꿈치: 아래팔 수직 유지
+  }
+  for (const leg of ['hind_l', 'hind_r']) {
+    const side = leg.endsWith('_l') ? 1 : -1, [fwd, lift] = phase(t, leg), i = IDX[leg];
+    data.ctrl[i] = (-HIND_STRIDE * fwd - HIND_LIFT * lift) * ramp; // 고관절 swing
+    data.ctrl[i + 1] = side * HIND_ABDUCT * lift * ramp;           // 바깥으로 살짝
+    data.ctrl[i + 2] = 2 * HIND_LIFT * lift * ramp;                // 무릎 접어 들기
+  }
+  data.ctrl[12] = 0.25 * Math.sin(2 * Math.PI * t / 9);      // 고개 두리번
+  data.ctrl[13] = 0.10 * Math.sin(2 * Math.PI * t / PERIOD); // 끄덕임
+  data.ctrl[14] = 0;                                         // 목 넣고 빼기 (-0.07..0.02)
+}`,
+  },
   pd: {
     label: 'PD 제어 (목표 각도)',
     code: `// motor 액추에이터가 연결된 관절을 목표 위치로 PD 제어합니다.
