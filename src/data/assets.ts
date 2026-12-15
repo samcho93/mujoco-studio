@@ -2185,6 +2185,14 @@ export const BUILTIN_ASSETS: BuiltinAsset[] = [
     xml: '',
     hosted: { dir: 'hosted/tortoise-skin-v1/', main: 'scene.xml', size: '5.9 MB', thumb: 'hosted/tortoise-skin-v1/thumb.jpg' },
   },
+  {
+    id: 'tracked-drive-skin', name: '궤도형 구동부 (실사 메시)', nameEn: 'Tracked Drive Unit (textured mesh)', category: 'robot',
+    description: '궤도형 구동부 3D 메시(490만 삼각형 GLB)를 단순화하고 텍스처를 새로 구워(baking) 입힌 모델입니다. 물리(질량·바퀴·궤도 equality·속도 서보·센서·장애물 장면)는 "궤도형 구동부"와 완전히 같아서 스크립트 → "궤도 차량: …" 주행 템플릿을 그대로 쓸 수 있습니다. 가운데 창으로 보이는 로드휠은 스프로킷과 함께 돕니다. 텍스처 메시라 사이트에서 파일 묶음을 받아 엽니다.',
+    tags: ['궤도', 'crawler', 'track', '구동부', '텍스처 메시', 'GLB'],
+    features: ['textured mesh (.msh + baked PNG)', 'visual/collision geom split', 'equality joint coupling', 'velocity actuator (skid steer)', 'velocimeter/gyro sensor'],
+    xml: '',
+    hosted: { dir: 'hosted/tracked-drive-skin-v1/', main: 'scene.xml', size: '8.7 MB', thumb: 'hosted/tracked-drive-skin-v1/thumb.jpg' },
+  },
   // physics
   {
     id: 'domino-chain', name: '도미노', nameEn: 'Domino Chain', category: 'physics',
