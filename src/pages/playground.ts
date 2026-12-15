@@ -74,6 +74,25 @@ function runPlan(ctrl, t, plan, loop = true) {
 // ===== 엔진 끝 =====
 `;
 
+const TRACK_CORE = `// ===== 궤도형 구동부 공통 도우미 =====
+// 액추에이터: 0 = left_drive, 1 = right_drive (궤도 속도 rad/s, -12..12)
+// 센서: sensordata[0..2] 차체 위치, [3..5] 차체 속도(차체 기준, [3]=전진), [6..8] 자이로(rad/s), [9],[10] 좌/우 궤도 속도
+const R = 0.135, MAXW = 12, TRACK = 0.72;          // 바퀴 반지름, 최대 궤도 속도, 유효 궤도 간격
+const yaw = (q) => Math.atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] * q[5] + q[6] * q[6])); // qpos[3..6] 쿼터니언
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+// 원하는 전진 속도 v(m/s)와 회전 속도 w(rad/s, + = 왼쪽)를 좌/우 궤도 속도로 바꿔 넣음 (차동 조향)
+function drive(data, v, w) {
+  let l = (v - w * TRACK / 2) / R, r = (v + w * TRACK / 2) / R;
+  const s = Math.max(1, Math.abs(l) / MAXW, Math.abs(r) / MAXW);
+  data.ctrl[0] = l / s; data.ctrl[1] = r / s;
+}
+// 시뮬레이션을 리셋하면(t가 줄어들면) 상태 변수를 초기화하기 위한 도우미
+let _lastT = -1;
+const wasReset = (t) => { const r = t < _lastT; _lastT = t; return r; };
+// ===== 도우미 끝 =====
+`;
+
 const SCRIPT_TEMPLATES: Record<string, { label: string; code: string }> = {
   sine: {
     label: '사인파 입력',
@@ -109,6 +128,103 @@ function control(model, data, t) {
   while (tt > plan[i][0]) { tt -= plan[i][0]; i++; }
   data.ctrl[0] = plan[i][1];
   data.ctrl[1] = plan[i][2];
+}`,
+  },
+  track_keys: {
+    label: '궤도 차량: 키보드 조종',
+    code: TRACK_CORE + `
+// 키보드로 직접 운전합니다. (뷰 화면을 한 번 클릭한 뒤)
+//   W / S : 전진 / 후진      A / D : 왼쪽 / 오른쪽 회전      Shift : 빠르게
+// 화살표 →, Space, F 키는 플레이그라운드 단축키(한 단계 / 재생 / 화면 맞춤)라 쓰지 않습니다.
+const SPEED = 0.6, FAST = 1.4, TURN = 1.6;   // m/s, m/s, rad/s
+const ACCEL = 2.0;                            // 가속 정도 (클수록 즉각 반응)
+const keys = window.__trackKeys || (window.__trackKeys = {});
+if (!window.__trackKeysOn) {
+  window.__trackKeysOn = true;
+  const ok = (e) => !(e.target.closest && e.target.closest('input, textarea, select, [contenteditable], .cm-editor'));
+  window.addEventListener('keydown', (e) => { if (ok(e)) keys[e.key.toLowerCase()] = true; if (e.key === 'Shift') keys.shift = true; });
+  window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; if (e.key === 'Shift') keys.shift = false; });
+  window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+}
+let v = 0, w = 0, last = 0;
+function control(model, data, t) {
+  if (model.nu !== 2) return;
+  if (wasReset(t)) { v = 0; w = 0; }
+  const dt = Math.max(0, t - last); last = t;
+  const tv = ((keys.w ? 1 : 0) - (keys.s ? 1 : 0)) * (keys.shift ? FAST : SPEED);
+  const tw = ((keys.a ? 1 : 0) - (keys.d ? 1 : 0)) * TURN;
+  const a = 1 - Math.exp(-ACCEL * dt * 3);
+  v += (tv - v) * a; w += (tw - w) * a;
+  drive(data, v, w);
+}`,
+  },
+  track_waypoints: {
+    label: '궤도 차량: 웨이포인트 따라가기',
+    code: TRACK_CORE + `
+// 차체 위치·방향(qpos)으로 목표 지점까지의 방향 오차를 계산해 따라갑니다 (비례 제어).
+// 오차가 크면 먼저 제자리에서 돌고, 어느 정도 맞으면 전진합니다. POINTS 를 바꿔 경로를 만들어 보세요.
+const POINTS = [[0, -2], [-2, -2], [-2, 0], [0, 0]];   // 2 m 사각형 (장애물 없는 쪽)
+const SPEED = 0.6, TOL = 0.25, KP = 2.5;
+let i = 0;
+function control(model, data, t) {
+  if (model.nu !== 2) return;
+  if (wasReset(t)) i = 0;
+  const q = data.qpos, x = q[0], y = q[1], th = yaw(q);
+  let [gx, gy] = POINTS[i], dist = Math.hypot(gx - x, gy - y);
+  if (dist < TOL) { i = (i + 1) % POINTS.length; [gx, gy] = POINTS[i]; dist = Math.hypot(gx - x, gy - y); console.log('웨이포인트 ' + i + ' → (' + gx + ', ' + gy + ')'); }
+  const err = wrap(Math.atan2(gy - y, gx - x) - th);
+  const v = Math.abs(err) > 0.5 ? 0 : SPEED * Math.cos(err) * Math.min(1, dist / 0.6 + 0.2);
+  drive(data, v, clamp(KP * err, -1.5, 1.5));
+}`,
+  },
+  track_heading: {
+    label: '궤도 차량: 직진 유지 (자이로 보정)',
+    code: TRACK_CORE + `
+// 실제 로봇처럼 왼쪽 모터가 15% 약하다고 가정합니다(MISMATCH). 그대로 두면 왼쪽으로 휘지만,
+// 방향(yaw)과 자이로 각속도로 바로잡아(PD 제어) x축 차선을 따라 곧게 달립니다.
+// CLOSED_LOOP = false 로 바꾸면 보정 없이 달려 10초에 약 1 m 옆으로 벗어나는 것을 비교할 수 있습니다.
+const CLOSED_LOOP = true, MISMATCH = 0.85;
+const SPEED = 0.8, KP = 3.0, KD = 0.3, LANE_K = 1.0;  // LANE_K: y=0 차선으로 돌아오는 정도
+function control(model, data, t) {
+  if (model.nu !== 2) return;
+  const q = data.qpos, th = yaw(q);
+  const ref = CLOSED_LOOP ? clamp(-LANE_K * q[1], -0.5, 0.5) : 0;   // 옆으로 밀리면 차선 쪽을 향함
+  const w = CLOSED_LOOP ? KP * wrap(ref - th) - KD * data.sensordata[8] : 0;
+  drive(data, t < 0.5 ? 0 : SPEED, w);
+  data.ctrl[0] *= MISMATCH;   // 약한 왼쪽 모터 (외란)
+}`,
+  },
+  track_cruise: {
+    label: '궤도 차량: 정속 주행 (속도 PI 제어)',
+    code: TRACK_CORE + `
+// 경사로를 오르거나 턱을 넘을 때 속도가 떨어지지 않도록, 실제 전진 속도(센서)를 재서 궤도 속도를 보정합니다.
+//   궤도 속도 = 목표/R (앞먹임) + KP·오차 + KI·∫오차
+// 그래프 패널에서 chassis_vel 의 첫 값을 띄워 목표 속도와 비교해 보세요. KI = 0 으로 두면 오르막에서 처집니다.
+const TARGET = 0.5, KP = 8, KI = 6;
+let integ = 0, last = 0, lastLog = 0;
+function control(model, data, t) {
+  if (model.nu !== 2) return;
+  if (wasReset(t)) { integ = 0; last = 0; lastLog = 0; }
+  const dt = Math.max(0, t - last); last = t;
+  const vx = data.sensordata[3], e = TARGET - vx;
+  integ = clamp(integ + e * dt, -8 / Math.max(KI, 1e-6), 8 / Math.max(KI, 1e-6));   // 적분 포화 방지
+  const u = TARGET / R + KP * e + KI * integ;
+  const steer = -3 * wrap(yaw(data.qpos));                                   // 방향은 x축 유지
+  const s = steer * TRACK / 2 / R;
+  data.ctrl[0] = clamp(u - s, -MAXW, MAXW); data.ctrl[1] = clamp(u + s, -MAXW, MAXW);
+  if (t - lastLog > 1) { lastLog = t; console.log('t=' + t.toFixed(1) + ' 속도 ' + vx.toFixed(2) + ' m/s (목표 ' + TARGET + ')'); }
+}`,
+  },
+  track_slalom: {
+    label: '궤도 차량: 슬라럼',
+    code: TRACK_CORE + `
+// 목표 방향을 사인파로 흔들고 그 방향을 따라가게 해서(방향 비례 제어) 좌우로 S자를 그리며 달립니다.
+// 회전 속도를 직접 사인파로 주면 평균 방향이 한쪽으로 쏠리지만, 방향을 목표로 주면 축을 따라 갑니다.
+const SPEED = 0.6, AMP = 0.6, PERIOD = 5;   // 진폭(rad), 한 번 왕복 시간(s)
+function control(model, data, t) {
+  if (model.nu !== 2) return;
+  const ref = AMP * Math.sin(2 * Math.PI * t / PERIOD) * Math.min(1, t / 3);
+  drive(data, SPEED, 3 * wrap(ref - yaw(data.qpos)) - 0.2 * data.sensordata[8]);
 }`,
   },
   tortoise: {
