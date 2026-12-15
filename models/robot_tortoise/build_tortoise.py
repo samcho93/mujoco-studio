@@ -26,11 +26,11 @@ PARAMS = dict(
     front_yaw_deg=30.0,      # 위팔이 앞-바깥쪽으로 벌어진 각
     upper_arm_len=0.20,
     forearm_len=0.10,
-    # 뒷다리: 무릎 없는 통짜 기둥(코끼리 발 모양) + 2축 고관절.
-    # 영상에서 뒷다리는 등껍질 뒤쪽 모서리에서 천 덮개를 두르고 나오며,
-    # 기둥 전체가 앞뒤로 흔들리고(swing) 바깥으로 기울며(lift) 발을 듭니다.
-    hind_hip=(-0.27, 0.19, -0.01),
-    hind_splay_deg=15.0,     # 서 있을 때 기둥이 바깥으로 벌어진 각 → 롤 회전으로 발이 잘 들림
+    # 뒷다리: 앞다리를 거울처럼 뒤집은 구조. 고무 덮개에서 뒤-바깥쪽으로 거의 수평하게
+    # 뻗은 넓적다리 → 무릎에서 꺾여 수직으로 내려오는 굵은 기둥(코끼리 발).
+    hind_hip=(-0.22, 0.17, -0.03),
+    hind_yaw_deg=150.0,      # 넓적다리 방향 (180 = 정뒤, 150 = 뒤-바깥 30°)
+    thigh_len=0.13,
     leg_mass=(0.7, 0.6),     # (위쪽 마디, 아래쪽 마디)
 )
 
@@ -141,7 +141,7 @@ def build(P=PARAMS):
     fs = P["front_shoulder"]
     hh = P["hind_hip"]
     ua, fa = P["upper_arm_len"], P["forearm_len"]
-    splay = P["hind_splay_deg"]
+    tl = P["thigh_len"]
 
     def front_leg(side):
         s = 1 if side == "l" else -1
@@ -170,21 +170,25 @@ def build(P=PARAMS):
 
     def hind_leg(side):
         s = 1 if side == "l" else -1
-        ca = math.cos(math.radians(splay))
-        # 발 중심이 지면 위 0.03 m(발 반높이)에 오도록 기둥 길이를 정함
-        L = (H + hh[2] - 0.03) / ca
+        yaw = P["hind_yaw_deg"] * s
+        knee_z = -0.02
+        foot_z = -(H + hh[2] + knee_z) + 0.03
         return f"""
-      <!-- 뒷다리 ({'왼쪽' if s > 0 else '오른쪽'}): 무릎 없는 기둥 + 2축 고관절 (swing: 앞뒤, lift: 바깥으로 기울여 들기) -->
-      <body name="hind_{side}_leg" pos="{f(hh[0])} {f(hh[1] * s)} {f(hh[2])}" euler="{f(splay * s)} 0 0">
-        <joint name="hind_{side}_swing" class="leg" axis="0 1 0" range="-35 35"/>
-        <joint name="hind_{side}_lift" class="leg" axis="1 0 0" range="-30 30"/>
-        <geom name="hind_{side}_skirt" class="vis" type="cylinder" size="0.07 0.03" pos="0 0 -0.01" rgba="{RUBBER}"/>
-        <geom name="hind_{side}_column" class="limb" type="capsule" fromto="0 0 -0.02 0 0 {f(-L + 0.05)}" size="0.06" mass="{f(m_up + m_lo)}"/>
-        <geom name="hind_{side}_ankle" class="vis" type="cylinder" size="0.066 0.028" pos="0 0 {f(-L + 0.045)}" rgba="{SKIN_DARK}"/>
-        <geom name="hind_{side}_foot" class="foot" type="ellipsoid" size="0.068 0.066 0.03" pos="0 0 {f(-L)}"/>
-        <geom class="vis" type="box" size="0.01 0.008 0.01" pos="-0.06 0.02 {f(-L - 0.01)}" rgba="0.9 0.85 0.7 1"/>
-        <geom class="vis" type="box" size="0.01 0.008 0.01" pos="-0.06 -0.02 {f(-L - 0.01)}" rgba="0.9 0.85 0.7 1"/>
-        <site name="hind_{side}_foot_site" type="ellipsoid" pos="0 0 {f(-L)}" size="0.076 0.074 0.04" rgba="1 0.2 0.2 0.2" group="4"/>
+      <!-- 뒷다리 ({'왼쪽' if s > 0 else '오른쪽'}): 뒤-바깥으로 거의 수평하게 뻗은 넓적다리 + 무릎에서 꺾인 수직 기둥 -->
+      <body name="hind_{side}_thigh" pos="{f(hh[0])} {f(hh[1] * s)} {f(hh[2])}" euler="0 0 {f(yaw)}">
+        <joint name="hind_{side}_yaw" class="leg" axis="0 0 1" range="-35 35"/>
+        <joint name="hind_{side}_pitch" class="leg" axis="0 1 0" range="-45 25"/>
+        <geom name="hind_{side}_sleeve" class="vis" type="cylinder" size="0.06 0.04" pos="0.035 0 0" zaxis="1 0 0" rgba="{RUBBER}"/>
+        <geom name="hind_{side}_thigh_geom" class="limb" type="capsule" fromto="0 0 0 {f(tl)} 0 {f(knee_z)}" size="0.05" mass="{f(m_up)}"/>
+        <body name="hind_{side}_shank" pos="{f(tl)} 0 {f(knee_z)}">
+          <joint name="hind_{side}_knee" class="leg" axis="0 1 0" range="-40 60"/>
+          <geom name="hind_{side}_column" class="limb" type="capsule" fromto="0 0 0.01 0 0 {f(foot_z + 0.04)}" size="0.062" mass="{f(m_lo)}"/>
+          <geom name="hind_{side}_ankle" class="vis" type="cylinder" size="0.066 0.025" pos="0 0 {f(foot_z + 0.04)}" rgba="{SKIN_DARK}"/>
+          <geom name="hind_{side}_foot" class="foot" type="ellipsoid" size="0.068 0.066 0.03" pos="0 0 {f(foot_z)}"/>
+          <geom class="vis" type="box" size="0.01 0.008 0.01" pos="0.062 0.02 {f(foot_z - 0.01)}" rgba="0.9 0.85 0.7 1"/>
+          <geom class="vis" type="box" size="0.01 0.008 0.01" pos="0.062 -0.02 {f(foot_z - 0.01)}" rgba="0.9 0.85 0.7 1"/>
+          <site name="hind_{side}_foot_site" type="ellipsoid" pos="0 0 {f(foot_z)}" size="0.076 0.074 0.04" rgba="1 0.2 0.2 0.2" group="4"/>
+        </body>
       </body>"""
 
     legs = front_leg("l") + front_leg("r") + hind_leg("l") + hind_leg("r")
@@ -194,7 +198,7 @@ def build(P=PARAMS):
         for j in ("yaw", "pitch", "elbow"):
             acts.append(f'<position name="{leg}_{j}_act" joint="{leg}_{j}" class="servo"/>')
     for leg in ("hind_l", "hind_r"):
-        for j in ("swing", "lift"):
+        for j in ("yaw", "pitch", "knee"):
             acts.append(f'<position name="{leg}_{j}_act" joint="{leg}_{j}" class="servo"/>')
     for j, kp in (("neck_yaw", 40), ("neck_pitch", 40)):
         acts.append(f'<position name="{j}_act" joint="{j}" kp="{kp}" kv="2" ctrlrange="-0.6 0.6" forcerange="-20 20"/>')
@@ -209,9 +213,9 @@ def build(P=PARAMS):
     로봇 거북이 (방사거북 외형) — 동영상(KakaoTalk_20261215_092848608.mp4) 분석으로 만든 모델.
     · 등껍질: 높은 반타원체 돔(볼록 메시) + 배껍질 + 방사형 노란 무늬(시각 전용)
     · 앞다리 2개: 어깨 yaw/pitch + 팔꿈치 (위팔은 앞-바깥으로 뻗고 아래팔은 수직 기둥)
-    · 뒷다리 2개: 무릎 없는 기둥 + 2축 고관절 swing(앞뒤)/lift(바깥으로 기울여 들기)
+    · 뒷다리 2개: 고관절 yaw/pitch + 무릎 (뒤-바깥으로 거의 수평한 넓적다리 + 꺾여 내려오는 기둥, 앞다리의 거울형)
     · 목: yaw/pitch + 넣고 빼기(slide) — 영상의 목 주름 덮개
-    · 액추에이터: 위치 서보 13개, 발 접촉 센서 4개
+    · 액추에이터: 위치 서보 15개, 발 접촉 센서 4개
     치수는 단안 영상에서 추정한 값입니다. build_tortoise.py 의 PARAMS로 조정하세요.
     walk.py 로 영상과 같은 느린 측면순서(lateral-sequence) 걸음을 재생할 수 있습니다.
   -->
@@ -282,8 +286,10 @@ def build(P=PARAMS):
     <!-- 다리 위쪽 마디와 등껍질은 고무 덮개로 이어져 서로 충돌하지 않음 -->
     <exclude body1="shell" body2="front_l_upper"/>
     <exclude body1="shell" body2="front_r_upper"/>
-    <exclude body1="shell" body2="hind_l_leg"/>
-    <exclude body1="shell" body2="hind_r_leg"/>
+    <exclude body1="shell" body2="hind_l_thigh"/>
+    <exclude body1="shell" body2="hind_r_thigh"/>
+    <exclude body1="shell" body2="hind_l_shank"/>
+    <exclude body1="shell" body2="hind_r_shank"/>
     <exclude body1="shell" body2="front_l_fore"/>
     <exclude body1="shell" body2="front_r_fore"/>
     <exclude body1="shell" body2="neck"/>
@@ -302,7 +308,7 @@ def build(P=PARAMS):
   </sensor>
 
   <keyframe>
-    <key name="stand" qpos="0 0 {f(H)} 1 0 0 0 {' '.join(['0'] * 13)}"/>
+    <key name="stand" qpos="0 0 {f(H)} 1 0 0 0 {' '.join(['0'] * 15)}"/>
   </keyframe>
 </mujoco>
 """

@@ -22,8 +22,9 @@ SWING = 0.25          # 한 다리가 공중에 있는 비율 (나머지 75%는 
 OFFSET = {"hind_l": 0.0, "front_l": 0.25, "hind_r": 0.5, "front_r": 0.75}
 FRONT_STRIDE = 0.30   # 앞다리 어깨 yaw 진폭(rad)
 FRONT_LIFT = 0.40     # 앞다리 들기: 어깨 pitch(-) + 팔꿈치(+) 보정
-HIND_STRIDE = 0.30    # 뒷다리 고관절 swing 진폭(rad): 기둥 전체를 앞뒤로 흔듦
-HIND_LIFT = 0.48      # 뒷다리 들기: 고관절 lift로 기둥을 바깥으로 기울임(발 ≈3.5cm 들림)
+HIND_STRIDE = 0.35    # 뒷다리 무릎 진폭(rad): 수직 기둥을 앞뒤로 흔들어 보폭을 만듦
+HIND_YAW = 0.15       # 뒷다리 고관절 yaw 보조 진폭(rad)
+HIND_LIFT = 0.40      # 뒷다리 들기: 고관절 pitch(-)로 넓적다리를 들고 무릎(+)으로 기둥 수직 유지
 
 
 def leg_phase(t, leg):
@@ -52,8 +53,9 @@ def gait_ctrl(model, t):
     for leg in ("hind_l", "hind_r"):
         side = 1.0 if leg.endswith("_l") else -1.0
         fwd, lift = leg_phase(t, leg)
-        put(f"{leg}_swing_act", -HIND_STRIDE * fwd * ramp)          # 발을 앞으로 = swing(-)
-        put(f"{leg}_lift_act", side * HIND_LIFT * lift * ramp)        # 바깥으로 기울여 발 들기
+        put(f"{leg}_yaw_act", -side * HIND_YAW * fwd * ramp)          # 보조: 발 앞뒤
+        put(f"{leg}_pitch_act", -HIND_LIFT * lift * ramp)              # 넓적다리 들기
+        put(f"{leg}_knee_act", (HIND_STRIDE * fwd + HIND_LIFT * lift) * ramp)  # 기둥 앞뒤 + 수직 유지
     # 머리: 영상처럼 천천히 두리번거리고 살짝 끄덕임
     put("neck_yaw_act", 0.25 * math.sin(2 * math.pi * t / 9.0))
     put("neck_pitch_act", 0.10 * math.sin(2 * math.pi * t / PERIOD))

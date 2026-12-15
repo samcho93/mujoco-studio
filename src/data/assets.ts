@@ -1453,9 +1453,9 @@ const robotTortoise = `<mujoco model="robot_tortoise">
     로봇 거북이 (방사거북 외형) — 동영상(KakaoTalk_20261215_092848608.mp4) 분석으로 만든 모델.
     · 등껍질: 높은 반타원체 돔(볼록 메시) + 배껍질 + 방사형 노란 무늬(시각 전용)
     · 앞다리 2개: 어깨 yaw/pitch + 팔꿈치 (위팔은 앞-바깥으로 뻗고 아래팔은 수직 기둥)
-    · 뒷다리 2개: 무릎 없는 기둥 + 2축 고관절 swing(앞뒤)/lift(바깥으로 기울여 들기)
+    · 뒷다리 2개: 고관절 yaw/pitch + 무릎 (뒤-바깥으로 거의 수평한 넓적다리 + 꺾여 내려오는 기둥, 앞다리의 거울형)
     · 목: yaw/pitch + 넣고 빼기(slide) — 영상의 목 주름 덮개
-    · 액추에이터: 위치 서보 13개, 발 접촉 센서 4개
+    · 액추에이터: 위치 서보 15개, 발 접촉 센서 4개
     치수는 단안 영상에서 추정한 값입니다. build_tortoise.py 의 PARAMS로 조정하세요.
     walk.py 로 영상과 같은 느린 측면순서(lateral-sequence) 걸음을 재생할 수 있습니다.
   -->
@@ -1688,29 +1688,37 @@ const robotTortoise = `<mujoco model="robot_tortoise">
           <site name="front_r_foot_site" type="ellipsoid" pos="0.012 0 -0.12" size="0.068 0.063 0.04" rgba="1 0.2 0.2 0.2" group="4"/>
         </body>
       </body>
-      <!-- 뒷다리 (왼쪽): 무릎 없는 기둥 + 2축 고관절 (swing: 앞뒤, lift: 바깥으로 기울여 들기) -->
-      <body name="hind_l_leg" pos="-0.27 0.19 -0.01" euler="15 0 0">
-        <joint name="hind_l_swing" class="leg" axis="0 1 0" range="-35 35"/>
-        <joint name="hind_l_lift" class="leg" axis="1 0 0" range="-30 30"/>
-        <geom name="hind_l_skirt" class="vis" type="cylinder" size="0.07 0.03" pos="0 0 -0.01" rgba="0.18 0.18 0.20 1"/>
-        <geom name="hind_l_column" class="limb" type="capsule" fromto="0 0 -0.02 0 0 -0.1156" size="0.06" mass="1.3"/>
-        <geom name="hind_l_ankle" class="vis" type="cylinder" size="0.066 0.028" pos="0 0 -0.1206" rgba="0.55 0.40 0.20 1"/>
-        <geom name="hind_l_foot" class="foot" type="ellipsoid" size="0.068 0.066 0.03" pos="0 0 -0.1656"/>
-        <geom class="vis" type="box" size="0.01 0.008 0.01" pos="-0.06 0.02 -0.1756" rgba="0.9 0.85 0.7 1"/>
-        <geom class="vis" type="box" size="0.01 0.008 0.01" pos="-0.06 -0.02 -0.1756" rgba="0.9 0.85 0.7 1"/>
-        <site name="hind_l_foot_site" type="ellipsoid" pos="0 0 -0.1656" size="0.076 0.074 0.04" rgba="1 0.2 0.2 0.2" group="4"/>
+      <!-- 뒷다리 (왼쪽): 뒤-바깥으로 거의 수평하게 뻗은 넓적다리 + 무릎에서 꺾인 수직 기둥 -->
+      <body name="hind_l_thigh" pos="-0.22 0.17 -0.03" euler="0 0 150">
+        <joint name="hind_l_yaw" class="leg" axis="0 0 1" range="-35 35"/>
+        <joint name="hind_l_pitch" class="leg" axis="0 1 0" range="-45 25"/>
+        <geom name="hind_l_sleeve" class="vis" type="cylinder" size="0.06 0.04" pos="0.035 0 0" zaxis="1 0 0" rgba="0.18 0.18 0.20 1"/>
+        <geom name="hind_l_thigh_geom" class="limb" type="capsule" fromto="0 0 0 0.13 0 -0.02" size="0.05" mass="0.7"/>
+        <body name="hind_l_shank" pos="0.13 0 -0.02">
+          <joint name="hind_l_knee" class="leg" axis="0 1 0" range="-40 60"/>
+          <geom name="hind_l_column" class="limb" type="capsule" fromto="0 0 0.01 0 0 -0.08" size="0.062" mass="0.6"/>
+          <geom name="hind_l_ankle" class="vis" type="cylinder" size="0.066 0.025" pos="0 0 -0.08" rgba="0.55 0.40 0.20 1"/>
+          <geom name="hind_l_foot" class="foot" type="ellipsoid" size="0.068 0.066 0.03" pos="0 0 -0.12"/>
+          <geom class="vis" type="box" size="0.01 0.008 0.01" pos="0.062 0.02 -0.13" rgba="0.9 0.85 0.7 1"/>
+          <geom class="vis" type="box" size="0.01 0.008 0.01" pos="0.062 -0.02 -0.13" rgba="0.9 0.85 0.7 1"/>
+          <site name="hind_l_foot_site" type="ellipsoid" pos="0 0 -0.12" size="0.076 0.074 0.04" rgba="1 0.2 0.2 0.2" group="4"/>
+        </body>
       </body>
-      <!-- 뒷다리 (오른쪽): 무릎 없는 기둥 + 2축 고관절 (swing: 앞뒤, lift: 바깥으로 기울여 들기) -->
-      <body name="hind_r_leg" pos="-0.27 -0.19 -0.01" euler="-15 0 0">
-        <joint name="hind_r_swing" class="leg" axis="0 1 0" range="-35 35"/>
-        <joint name="hind_r_lift" class="leg" axis="1 0 0" range="-30 30"/>
-        <geom name="hind_r_skirt" class="vis" type="cylinder" size="0.07 0.03" pos="0 0 -0.01" rgba="0.18 0.18 0.20 1"/>
-        <geom name="hind_r_column" class="limb" type="capsule" fromto="0 0 -0.02 0 0 -0.1156" size="0.06" mass="1.3"/>
-        <geom name="hind_r_ankle" class="vis" type="cylinder" size="0.066 0.028" pos="0 0 -0.1206" rgba="0.55 0.40 0.20 1"/>
-        <geom name="hind_r_foot" class="foot" type="ellipsoid" size="0.068 0.066 0.03" pos="0 0 -0.1656"/>
-        <geom class="vis" type="box" size="0.01 0.008 0.01" pos="-0.06 0.02 -0.1756" rgba="0.9 0.85 0.7 1"/>
-        <geom class="vis" type="box" size="0.01 0.008 0.01" pos="-0.06 -0.02 -0.1756" rgba="0.9 0.85 0.7 1"/>
-        <site name="hind_r_foot_site" type="ellipsoid" pos="0 0 -0.1656" size="0.076 0.074 0.04" rgba="1 0.2 0.2 0.2" group="4"/>
+      <!-- 뒷다리 (오른쪽): 뒤-바깥으로 거의 수평하게 뻗은 넓적다리 + 무릎에서 꺾인 수직 기둥 -->
+      <body name="hind_r_thigh" pos="-0.22 -0.17 -0.03" euler="0 0 -150">
+        <joint name="hind_r_yaw" class="leg" axis="0 0 1" range="-35 35"/>
+        <joint name="hind_r_pitch" class="leg" axis="0 1 0" range="-45 25"/>
+        <geom name="hind_r_sleeve" class="vis" type="cylinder" size="0.06 0.04" pos="0.035 0 0" zaxis="1 0 0" rgba="0.18 0.18 0.20 1"/>
+        <geom name="hind_r_thigh_geom" class="limb" type="capsule" fromto="0 0 0 0.13 0 -0.02" size="0.05" mass="0.7"/>
+        <body name="hind_r_shank" pos="0.13 0 -0.02">
+          <joint name="hind_r_knee" class="leg" axis="0 1 0" range="-40 60"/>
+          <geom name="hind_r_column" class="limb" type="capsule" fromto="0 0 0.01 0 0 -0.08" size="0.062" mass="0.6"/>
+          <geom name="hind_r_ankle" class="vis" type="cylinder" size="0.066 0.025" pos="0 0 -0.08" rgba="0.55 0.40 0.20 1"/>
+          <geom name="hind_r_foot" class="foot" type="ellipsoid" size="0.068 0.066 0.03" pos="0 0 -0.12"/>
+          <geom class="vis" type="box" size="0.01 0.008 0.01" pos="0.062 0.02 -0.13" rgba="0.9 0.85 0.7 1"/>
+          <geom class="vis" type="box" size="0.01 0.008 0.01" pos="0.062 -0.02 -0.13" rgba="0.9 0.85 0.7 1"/>
+          <site name="hind_r_foot_site" type="ellipsoid" pos="0 0 -0.12" size="0.076 0.074 0.04" rgba="1 0.2 0.2 0.2" group="4"/>
+        </body>
       </body>
     </body>
   </worldbody>
@@ -1719,8 +1727,10 @@ const robotTortoise = `<mujoco model="robot_tortoise">
     <!-- 다리 위쪽 마디와 등껍질은 고무 덮개로 이어져 서로 충돌하지 않음 -->
     <exclude body1="shell" body2="front_l_upper"/>
     <exclude body1="shell" body2="front_r_upper"/>
-    <exclude body1="shell" body2="hind_l_leg"/>
-    <exclude body1="shell" body2="hind_r_leg"/>
+    <exclude body1="shell" body2="hind_l_thigh"/>
+    <exclude body1="shell" body2="hind_r_thigh"/>
+    <exclude body1="shell" body2="hind_l_shank"/>
+    <exclude body1="shell" body2="hind_r_shank"/>
     <exclude body1="shell" body2="front_l_fore"/>
     <exclude body1="shell" body2="front_r_fore"/>
     <exclude body1="shell" body2="neck"/>
@@ -1734,10 +1744,12 @@ const robotTortoise = `<mujoco model="robot_tortoise">
     <position name="front_r_yaw_act" joint="front_r_yaw" class="servo"/>
     <position name="front_r_pitch_act" joint="front_r_pitch" class="servo"/>
     <position name="front_r_elbow_act" joint="front_r_elbow" class="servo"/>
-    <position name="hind_l_swing_act" joint="hind_l_swing" class="servo"/>
-    <position name="hind_l_lift_act" joint="hind_l_lift" class="servo"/>
-    <position name="hind_r_swing_act" joint="hind_r_swing" class="servo"/>
-    <position name="hind_r_lift_act" joint="hind_r_lift" class="servo"/>
+    <position name="hind_l_yaw_act" joint="hind_l_yaw" class="servo"/>
+    <position name="hind_l_pitch_act" joint="hind_l_pitch" class="servo"/>
+    <position name="hind_l_knee_act" joint="hind_l_knee" class="servo"/>
+    <position name="hind_r_yaw_act" joint="hind_r_yaw" class="servo"/>
+    <position name="hind_r_pitch_act" joint="hind_r_pitch" class="servo"/>
+    <position name="hind_r_knee_act" joint="hind_r_knee" class="servo"/>
     <position name="neck_yaw_act" joint="neck_yaw" kp="40" kv="2" ctrlrange="-0.6 0.6" forcerange="-20 20"/>
     <position name="neck_pitch_act" joint="neck_pitch" kp="40" kv="2" ctrlrange="-0.6 0.6" forcerange="-20 20"/>
     <position name="neck_extend_act" joint="neck_extend" kp="400" kv="20" ctrlrange="-0.07 0.02" forcerange="-60 60"/>
@@ -1754,7 +1766,7 @@ const robotTortoise = `<mujoco model="robot_tortoise">
   </sensor>
 
   <keyframe>
-    <key name="stand" qpos="0 0 0.2 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/>
+    <key name="stand" qpos="0 0 0.2 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/>
   </keyframe>
 </mujoco>
 `;
@@ -1898,9 +1910,9 @@ export const BUILTIN_ASSETS: BuiltinAsset[] = [
   },
   {
     id: 'robot-tortoise', name: '로봇 거북이 (방사거북)', nameEn: 'Robot Tortoise', category: 'robot',
-    description: '실제 로봇 거북이 영상을 분석해 만든 4족 보행 모델입니다. 높은 돔 등껍질, 앞으로 뻗은 위팔과 기둥형 아래팔, 무릎 없는 기둥형 뒷다리(2축 고관절로 앞뒤로 흔들고 바깥으로 기울여 들기), 넣고 뺄 수 있는 목을 13개 위치 서보로 움직입니다. 플레이그라운드 → 스크립트 → "로봇 거북이 걷기" 템플릿으로 영상처럼 한 다리씩 걷게 해 보세요.',
+    description: '실제 로봇 거북이 영상을 분석해 만든 4족 보행 모델입니다. 높은 돔 등껍질, 앞으로 뻗은 위팔과 기둥형 아래팔, 앞다리를 거울처럼 뒤집은 뒷다리(뒤로 거의 수평하게 뻗은 넓적다리 + 무릎에서 꺾인 기둥), 넣고 뺄 수 있는 목을 15개 위치 서보로 움직입니다. 플레이그라운드 → 스크립트 → "로봇 거북이 걷기" 템플릿으로 영상처럼 한 다리씩 걷게 해 보세요.',
     tags: ['거북이', 'tortoise', '4족', '보행', '영상 분석'],
-    features: ['free joint', 'convex mesh (inline vertex)', 'front 3-DOF / hind 2-DOF hip (column leg) + neck slide', 'position actuator', 'touch sensor', 'framequat/velocimeter', 'keyframe'],
+    features: ['free joint', 'convex mesh (inline vertex)', '3-DOF legs (hip yaw/pitch + knee/elbow) + neck slide', 'position actuator', 'touch sensor', 'framequat/velocimeter', 'keyframe'],
     xml: robotTortoise,
   },
   // physics

@@ -30,9 +30,9 @@ function control(model, data, t) {
 const PERIOD = 4.0, SWING = 0.25;
 const OFFSET = { hind_l: 0.0, front_l: 0.25, hind_r: 0.5, front_r: 0.75 };
 const FRONT_STRIDE = 0.30, FRONT_LIFT = 0.40;   // 앞다리: 어깨 yaw 진폭, 들기
-const HIND_STRIDE = 0.30, HIND_LIFT = 0.48; // 뒷다리: 기둥 swing 진폭, 바깥으로 기울여 들기
-// 액추에이터 순서: 앞왼(yaw,pitch,elbow) 앞오른(…) 뒤왼(swing,lift) 뒤오른(…) 목(yaw,pitch,extend)
-const IDX = { front_l: 0, front_r: 3, hind_l: 6, hind_r: 8 };
+const HIND_STRIDE = 0.35, HIND_YAW = 0.15, HIND_LIFT = 0.40; // 뒷다리: 무릎(기둥) 진폭, yaw 보조, 들기
+// 액추에이터 순서: 앞왼(yaw,pitch,elbow) 앞오른(…) 뒤왼(yaw,pitch,knee) 뒤오른(…) 목(yaw,pitch,extend)
+const IDX = { front_l: 0, front_r: 3, hind_l: 6, hind_r: 9 };
 
 function phase(t, leg) {           // [앞뒤 -1..1, 들기 0..1]
   const u = ((t / PERIOD) + OFFSET[leg]) % 1;
@@ -42,7 +42,7 @@ function phase(t, leg) {           // [앞뒤 -1..1, 들기 0..1]
 }
 
 function control(model, data, t) {
-  if (model.nu !== 13) return;     // 로봇 거북이 모델이 아니면 아무것도 하지 않음
+  if (model.nu !== 15) return;     // 로봇 거북이 모델이 아니면 아무것도 하지 않음
   const ramp = Math.min(1, t / 1.5);
   for (const leg of ['front_l', 'front_r']) {
     const side = leg.endsWith('_l') ? 1 : -1, [fwd, lift] = phase(t, leg), i = IDX[leg];
@@ -52,12 +52,13 @@ function control(model, data, t) {
   }
   for (const leg of ['hind_l', 'hind_r']) {
     const side = leg.endsWith('_l') ? 1 : -1, [fwd, lift] = phase(t, leg), i = IDX[leg];
-    data.ctrl[i] = -HIND_STRIDE * fwd * ramp;          // 고관절 swing: 기둥을 앞뒤로
-    data.ctrl[i + 1] = side * HIND_LIFT * lift * ramp; // 고관절 lift: 바깥으로 기울여 발 들기
+    data.ctrl[i] = -side * HIND_YAW * fwd * ramp;                     // 고관절 yaw: 보조
+    data.ctrl[i + 1] = -HIND_LIFT * lift * ramp;                       // 고관절 pitch: 넓적다리 들기
+    data.ctrl[i + 2] = (HIND_STRIDE * fwd + HIND_LIFT * lift) * ramp;  // 무릎: 기둥 앞뒤 + 수직 유지
   }
-  data.ctrl[10] = 0.25 * Math.sin(2 * Math.PI * t / 9);      // 고개 두리번
-  data.ctrl[11] = 0.10 * Math.sin(2 * Math.PI * t / PERIOD); // 끄덕임
-  data.ctrl[12] = 0;                                         // 목 넣고 빼기 (-0.07..0.02)
+  data.ctrl[12] = 0.25 * Math.sin(2 * Math.PI * t / 9);      // 고개 두리번
+  data.ctrl[13] = 0.10 * Math.sin(2 * Math.PI * t / PERIOD); // 끄덕임
+  data.ctrl[14] = 0;                                         // 목 넣고 빼기 (-0.07..0.02)
 }`,
   },
   pd: {
