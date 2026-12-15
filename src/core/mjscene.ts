@@ -4,6 +4,7 @@ import { Viewport, disposeObject } from './viewport';
 import { GEOM, mj, MjModel, MjData, Names } from './mujoco';
 import { parseTracks, TrackVisual } from './tracks';
 import { SkinSet } from './skins';
+import { parsePrints, PrintLayer } from './prints';
 
 export interface ViewOptions {
   shadows: boolean;
@@ -51,6 +52,8 @@ export class MjScene {
   private textures: THREE.Texture[] = [];
   private tracks: TrackVisual[] = [];
   private skins: SkinSet | null = null;
+  /** 바닥 발자국 레이어 (<custom><text name="studio:prints">) */
+  prints: PrintLayer | null = null;
   private trackHidden = new Set<number>();
   private selectedBody = -1;
   opts: ViewOptions;
@@ -304,6 +307,15 @@ export class MjScene {
         this.group.add(this.skins.group);
       } catch (e) { console.warn('skin', e); this.skins = null; }
     }
+    // 바닥 발자국 (<custom><text name="studio:prints"> 선언)
+    try {
+      const ps = parsePrints(m);
+      const gmesh = ps ? this.geoms[ps.ground] : null;
+      if (ps && gmesh) {
+        this.prints = new PrintLayer(ps, m, gmesh as THREE.Mesh);
+        this.group.add(this.prints.overlay);
+      }
+    } catch (e) { console.warn('prints', e); this.prints = null; }
     // 움직이는 궤도 벨트 (<custom><text name="studio:track:..."> 선언)
     try {
       const specs = parseTracks(m);
@@ -465,6 +477,7 @@ export class MjScene {
       }
     }
     this.skins?.update(d);
+    this.prints?.update(d);
     if (this.tracks.length) {
       const xp = d.xpos, xm = d.xmat;
       for (const tv of this.tracks) tv.update(d, (o, b) => setPose(o, xp, b * 3, xm, b * 9));
@@ -553,5 +566,6 @@ export class MjScene {
     disposeObject(this.group);
     for (const t of this.textures) t.dispose();
     this.skins?.dispose();
+    this.prints?.dispose();
   }
 }

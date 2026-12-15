@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from grass_field import GRASS_ASSET, patch_xml, tortoise_patches  # noqa: E402
+from grass_field import GRASS_ASSET, TORTOISE_PRINTS, patch_xml, tortoise_patches  # noqa: E402
 _HF_ASSET, _HF_GEOMS = patch_xml(tortoise_patches(), res=0.12, edge=0.8, friction="1.0 0.02 0.002", material="grass_soft")
 
 from rig import RIG, STAND_Z, yaw_of
@@ -118,7 +118,7 @@ def build(skin=True):
 {_HF_GEOMS}
     <body name="shell" pos="0 0 {f(Z)}">
       <freejoint name="root"/>
-      <geom name="shell_col" class="col" type="mesh" mesh="shell_hull" mass="{f(14 - BALLAST_M)}"/>
+      <geom name="shell_col" class="col" type="mesh" mesh="shell_hull" mass="{f(13.5 - BALLAST_M)}"/>
       <!-- 내부 배터리·제어보드: 무게중심을 네 발 가운데로 (시각·충돌 없음) -->
       <geom name="battery" type="box" size="0.1 0.12 0.03" pos="{f(BALLAST_X)} 0 0.0" mass="{f(BALLAST_M)}" contype="0" conaffinity="0" group="4" rgba="0.2 0.3 0.8 0.5"/>
       <site name="imu" pos="0 0 0" size="0.01"/>
@@ -191,12 +191,12 @@ def write_skn(xml_noskin):
 if __name__ == "__main__":
     import shutil
     write_skn(build(skin=False))
-    (HERE / "scene.xml").write_text(build(), encoding="utf-8")
+    (HERE / "scene.xml").write_text(build().replace("</mujoco>", TORTOISE_PRINTS + "</mujoco>"), encoding="utf-8")
     # 웹 Studio 라이브러리용 사본 (public/ → 사이트에 그대로 올라감)
-    site = HERE.parents[1] / "public" / "hosted" / "tortoise-skin-v4"
+    site = HERE.parents[1] / "public" / "hosted" / "tortoise-skin-v5"
     (site / "assets").mkdir(parents=True, exist_ok=True)
     shutil.copy(HERE / "scene.xml", site / "scene.xml")
     for p in (HERE / "assets").glob("*"):
         if not p.name.startswith("_") and p.suffix != ".msh":   # 옛 부위별 메시는 쓰지 않음
             shutil.copy(p, site / "assets" / p.name)
-    print("wrote scene.xml (+ public/hosted/tortoise-skin-v4)")
+    print("wrote scene.xml (+ public/hosted/tortoise-skin-v5)")

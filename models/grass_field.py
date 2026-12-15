@@ -99,3 +99,14 @@ def tortoise_patches():
         k = np.clip((r - 0.6) / 0.8, 0, 1)
         return base(X, Y) * (0.3 + 0.7 * k * k * (3 - 2 * k))
     return [("grass_field", 0.0, 0.0, 6.0, 6.0, fn, "광장 전체 울퉁불퉁한 잔디 (~8 cm)")]
+
+
+# 로봇 거북이 발자국: 발(타원체) 접촉 압력으로 잔디에 흔적 (MuJoCo Studio 렌더러, studio:prints).
+# 20 kg 거북이 → 발 하나 정지 지지 약 50~70 N, 걸을 때 최대 약 110 N / 발바닥 π·6·5.5 cm² ≈ 0.0104 m² → 5~11 kPa.
+TORTOISE_PRINTS = """
+  <!-- 발자국: MuJoCo Studio 가 발-바닥 접촉력으로 압력(kPa)을 구해 잔디에 흔적을 그림 (물리와 무관, 다른 뷰어는 무시).
+       min 이하 압력은 흔적 없음, kpa 에서 가장 진함(풀이 완전히 누움 → 흙이 보임). fade = 풀이 다시 서는 반감기(s), 0 = 영구 -->
+  <custom>
+    <text name="studio:prints" data="ground=grass_field geoms=front_l_foot,front_r_foot,hind_l_foot,hind_r_foot kpa=20 min=3 res=1024 color=0.36,0.47,0.2 soil=0.33,0.3,0.18 fade=0"/>
+  </custom>
+"""

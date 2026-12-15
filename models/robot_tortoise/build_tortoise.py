@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from grass_field import GRASS_ASSET, patch_xml, tortoise_patches  # noqa: E402
+from grass_field import GRASS_ASSET, TORTOISE_PRINTS, patch_xml, tortoise_patches  # noqa: E402
 _HF_ASSET, _HF_GEOMS = patch_xml(tortoise_patches(), res=0.12, edge=0.8, friction="1.0 0.02 0.002", material="grass_soft")
 
 # ---------------------------------------------------------------------------
@@ -24,7 +24,7 @@ PARAMS = dict(
     shell_height=0.26,       # 테두리 위 돔 높이 (방사거북 특유의 높은 돔)
     plastron_depth=0.07,     # 테두리 아래 배껍질 두께
     stand_height=0.20,       # 서 있을 때 등껍질 테두리 높이
-    shell_mass=14.0,
+    shell_mass=13.5,
     # 앞다리: 앞쪽으로 뻗은 위팔 + 수직 아래팔 (코끼리형 기둥)
     front_shoulder=(0.20, 0.19, -0.03),
     front_yaw_deg=30.0,      # 위팔이 앞-바깥쪽으로 벌어진 각
@@ -364,6 +364,6 @@ def full_scene():
 if __name__ == "__main__":
     here = Path(__file__).parent
     (here / "robot_tortoise.xml").write_text(build(), encoding="utf-8")
-    (here / "scene.xml").write_text(SCENE, encoding="utf-8")
-    (here / "robot_tortoise_full.xml").write_text(full_scene(), encoding="utf-8")
+    (here / "scene.xml").write_text(SCENE.replace("</mujoco>", TORTOISE_PRINTS + "</mujoco>"), encoding="utf-8")
+    (here / "robot_tortoise_full.xml").write_text(full_scene().replace("</mujoco>", TORTOISE_PRINTS + "</mujoco>"), encoding="utf-8")
     print("wrote robot_tortoise.xml, scene.xml, robot_tortoise_full.xml")

@@ -46,7 +46,7 @@
     <geom name="grass_field" type="hfield" hfield="grass_field" pos="0 0 0.001" material="grass_soft" contype="1" conaffinity="1" condim="3" friction="1.0 0.02 0.002"/>  <!-- 광장 전체 울퉁불퉁한 잔디 (~8 cm) -->
     <body name="shell" pos="0 0 0.2">
       <freejoint name="root"/>
-      <geom name="shell_col" class="col" type="mesh" mesh="shell_hull" mass="6"/>
+      <geom name="shell_col" class="col" type="mesh" mesh="shell_hull" mass="5.5"/>
       <!-- 내부 배터리·제어보드: 무게중심을 네 발 가운데로 (시각·충돌 없음) -->
       <geom name="battery" type="box" size="0.1 0.12 0.03" pos="0.2 0 0.0" mass="8" contype="0" conaffinity="0" group="4" rgba="0.2 0.3 0.8 0.5"/>
       <site name="imu" pos="0 0 0" size="0.01"/>
@@ -155,4 +155,10 @@
   <keyframe>
     <key name="stand" qpos="0 0 0.2 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/>
   </keyframe>
+
+  <!-- 발자국: MuJoCo Studio 가 발-바닥 접촉력으로 압력(kPa)을 구해 잔디에 흔적을 그림 (물리와 무관, 다른 뷰어는 무시).
+       min 이하 압력은 흔적 없음, kpa 에서 가장 진함(풀이 완전히 누움 → 흙이 보임). fade = 풀이 다시 서는 반감기(s), 0 = 영구 -->
+  <custom>
+    <text name="studio:prints" data="ground=grass_field geoms=front_l_foot,front_r_foot,hind_l_foot,hind_r_foot kpa=20 min=3 res=1024 color=0.36,0.47,0.2 soil=0.33,0.3,0.18 fade=0"/>
+  </custom>
 </mujoco>

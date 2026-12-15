@@ -1786,8 +1786,8 @@ const robotTortoise = `<mujoco model="robot_tortoise">
     <body name="shell" pos="0 0 0.2">
       <freejoint name="root"/>
       <!-- 등껍질 (돔) + 배껍질 -->
-      <geom name="carapace" type="mesh" mesh="carapace" rgba="0.16 0.19 0.12 1" mass="10.5"/>
-      <geom name="plastron" type="mesh" mesh="plastron" rgba="0.62 0.50 0.28 1" mass="3.5"/>
+      <geom name="carapace" type="mesh" mesh="carapace" rgba="0.16 0.19 0.12 1" mass="10.12"/>
+      <geom name="plastron" type="mesh" mesh="plastron" rgba="0.62 0.50 0.28 1" mass="3.375"/>
       <geom name="rim" class="vis" type="ellipsoid" size="0.3726 0.2898 0.02" pos="0 0 0.005" rgba="0.55 0.45 0.15 1"/>
       <site name="imu" pos="0 0 0" size="0.01"/>
       <camera name="follow" mode="trackcom" pos="1.1 -1.2 0.7" xyaxes="0.74 0.67 0 -0.25 0.28 0.93"/>
@@ -2052,6 +2052,12 @@ const robotTortoise = `<mujoco model="robot_tortoise">
   <keyframe>
     <key name="stand" qpos="0 0 0.2 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/>
   </keyframe>
+
+  <!-- 발자국: MuJoCo Studio 가 발-바닥 접촉력으로 압력(kPa)을 구해 잔디에 흔적을 그림 (물리와 무관, 다른 뷰어는 무시).
+       min 이하 압력은 흔적 없음, kpa 에서 가장 진함(풀이 완전히 누움 → 흙이 보임). fade = 풀이 다시 서는 반감기(s), 0 = 영구 -->
+  <custom>
+    <text name="studio:prints" data="ground=grass_field geoms=front_l_foot,front_r_foot,hind_l_foot,hind_r_foot kpa=20 min=3 res=1024 color=0.36,0.47,0.2 soil=0.33,0.3,0.18 fade=0"/>
+  </custom>
 </mujoco>
 `;
 
@@ -2194,7 +2200,7 @@ export const BUILTIN_ASSETS: BuiltinAsset[] = [
   },
   {
     id: 'robot-tortoise', name: '로봇 거북이 (방사거북)', nameEn: 'Robot Tortoise', category: 'robot',
-    description: '실제 로봇 거북이 영상을 분석해 만든 4족 보행 모델입니다. 높은 돔 등껍질, 앞으로 뻗은 위팔과 기둥형 아래팔, 앞다리를 거울처럼 뒤집은 뒷다리(뒤로 거의 수평하게 뻗은 넓적다리 + 무릎에서 꺾인 기둥), 넣고 뺄 수 있는 목을 15개 위치 서보로 움직입니다. 플레이그라운드 → 스크립트 → "로봇 거북이 걷기" 템플릿으로 영상처럼 한 다리씩 걷게 해 보세요.',
+    description: '실제 로봇 거북이 영상을 분석해 만든 4족 보행 모델입니다. 높은 돔 등껍질, 앞으로 뻗은 위팔과 기둥형 아래팔, 앞다리를 거울처럼 뒤집은 뒷다리(뒤로 거의 수평하게 뻗은 넓적다리 + 무릎에서 꺾인 기둥), 넣고 뺄 수 있는 목을 15개 위치 서보로 움직입니다. 플레이그라운드 → 스크립트 → "로봇 거북이 걷기" 템플릿으로 영상처럼 한 다리씩 걷게 해 보세요. 무게 20 kg이며, 잔디에 발이 누른 압력만큼 발자국이 남습니다.',
     tags: ['거북이', 'tortoise', '4족', '보행', '영상 분석'],
     features: ['free joint', 'convex mesh (inline vertex)', '3-DOF legs (hip yaw/pitch + knee/elbow) + neck slide', 'position actuator', 'touch sensor', 'framequat/velocimeter', 'keyframe'],
     xml: robotTortoise,
@@ -2208,11 +2214,11 @@ export const BUILTIN_ASSETS: BuiltinAsset[] = [
   },
   {
     id: 'robot-tortoise-skin', name: '로봇 거북이 (실사 메시)', nameEn: 'Robot Tortoise (textured mesh)', category: 'robot',
-    description: '실사 거북이 3D 메시(490만 삼각형 GLB)를 하나의 스킨 메시(6만 삼각형)로 단순화해 로봇 거북이와 같은 관절(15개 위치 서보)에 입힌 모델입니다. 정점이 등껍질·목·다리 뼈를 가중치로 섞어 따라가므로(<skin>) 다리와 목이 움직여도 이음매가 벌어지지 않습니다. 텍스처가 있는 메시라 사이트에서 파일 묶음을 받아 엽니다. 관절 이름과 순서가 같아 스크립트 → "로봇 거북이 걷기" 템플릿으로 그대로 걷습니다. 충돌은 등껍질 볼록 껍질·다리 캡슐·발 타원체(그룹 3)로 처리합니다.',
+    description: '실사 거북이 3D 메시(490만 삼각형 GLB)를 하나의 스킨 메시(6만 삼각형)로 단순화해 로봇 거북이와 같은 관절(15개 위치 서보)에 입힌 모델입니다. 정점이 등껍질·목·다리 뼈를 가중치로 섞어 따라가므로(<skin>) 다리와 목이 움직여도 이음매가 벌어지지 않습니다. 무게 20 kg이며, 발이 잔디를 누른 압력(접촉력 ÷ 발바닥 면적)에 따라 발자국이 남습니다. 텍스처가 있는 메시라 사이트에서 파일 묶음을 받아 엽니다. 관절 이름과 순서가 같아 스크립트 → "로봇 거북이 걷기" 템플릿으로 그대로 걷습니다. 충돌은 등껍질 볼록 껍질·다리 캡슐·발 타원체(그룹 3)로 처리합니다.',
     tags: ['거북이', 'tortoise', '4족', '보행', '텍스처 메시', 'GLB'],
     features: ['skin (bone-weighted textured mesh .skn + PNG)', 'visual/collision split', 'free joint', 'position actuator', 'touch sensor', 'keyframe'],
     xml: '',
-    hosted: { dir: 'hosted/tortoise-skin-v4/', main: 'scene.xml', size: '6.2 MB', thumb: 'hosted/tortoise-skin-v4/thumb.jpg' },
+    hosted: { dir: 'hosted/tortoise-skin-v5/', main: 'scene.xml', size: '6.2 MB', thumb: 'hosted/tortoise-skin-v5/thumb.jpg' },
   },
   {
     id: 'tracked-drive-skin', name: '궤도형 구동부 (실사 메시)', nameEn: 'Tracked Drive Unit (textured mesh)', category: 'robot',
