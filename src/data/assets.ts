@@ -653,7 +653,7 @@ const planarArm = scene({
   center: '0.3 0 0.6', extent: 1.3,
   defaults: `    <default class="arm"><joint type="hinge" axis="0 1 0" damping="3" armature="0.02"/><geom type="capsule" density="400"/></default>`,
   world: `
-    <geom name="pedestal" type="cylinder" fromto="0 0 0 0 0 0.55" size="0.06" rgba="0.3 0.3 0.35 1"/>
+    <geom name="pedestal" type="cylinder" fromto="0 0 0 0 0 0.52" size="0.06" rgba="0.3 0.3 0.35 1"/>
     <body name="upper_arm" pos="0 0 0.6" childclass="arm">
       <joint name="shoulder" range="-2.9 2.9"/>
       <geom name="shoulder_cap" type="cylinder" size="0.06 0.05" euler="1.5708 0 0" rgba="0.2 0.2 0.25 1"/>
@@ -1076,7 +1076,8 @@ const pitColors = ['0.95 0.3 0.3 1', '0.3 0.8 0.4 1', '0.3 0.55 0.95 1', '0.95 0
         k++;
         const x = (ix - 2) * 0.16 + (pitRand() - 0.5) * 0.04;
         const y = (iy - 2) * 0.16 + (pitRand() - 0.5) * 0.04;
-        const z = 0.35 + iz * 0.13 + pitRand() * 0.02;
+        // 가운데 기둥(stir_shaft) 위쪽에서 떨어지도록 중앙 열은 높게 배치
+        const z = 0.35 + iz * 0.13 + pitRand() * 0.02 + (ix === 2 && iy === 2 ? 0.25 : 0);
         pitBalls.push(`    <body name="ball_${k}" pos="${f(x)} ${f(y)} ${f(z)}">
       <freejoint name="ball_${k}_free"/>
       <geom name="ball_${k}_geom" type="sphere" size="0.05" rgba="${pitColors[k % pitColors.length]}" mass="0.05"/>
@@ -1122,11 +1123,11 @@ ${ind}</body>`;
 }
 const rope = scene({
   model: 'rope_chain',
-  center: '0.4 0 1.1', extent: 1.6,
+  center: '0.3 0 1.0', extent: 2.1,
   world: `
-    <geom name="gantry_beam" type="box" size="0.7 0.03 0.03" pos="0 0 1.86" rgba="0.4 0.4 0.45 1" contype="0" conaffinity="0"/>
-    <geom name="gantry_post_l" type="cylinder" fromto="-0.7 0 0 -0.7 0 1.86" size="0.025" rgba="0.35 0.35 0.4 1"/>
-    <geom name="gantry_post_r" type="cylinder" fromto="0.7 0 0 0.7 0 1.86" size="0.025" rgba="0.35 0.35 0.4 1"/>
+    <geom name="gantry_beam" type="box" size="1.45 0.03 0.03" pos="0 0 1.86" rgba="0.4 0.4 0.45 1" contype="0" conaffinity="0"/>
+    <geom name="gantry_post_l" type="cylinder" fromto="-1.45 0 0 -1.45 0 1.86" size="0.025" rgba="0.35 0.35 0.4 1"/>
+    <geom name="gantry_post_r" type="cylinder" fromto="1.45 0 0 1.45 0 1.86" size="0.025" rgba="0.35 0.35 0.4 1"/>
     <geom name="peg" type="cylinder" fromto="0.35 -0.3 1.2 0.35 0.3 1.2" size="0.03" rgba="0.3 0.6 0.95 1"/>
     <body name="anchor" pos="0 0 1.8">
       <joint name="shake" type="slide" axis="1 0 0" range="-0.6 0.6" damping="20"/>

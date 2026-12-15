@@ -169,16 +169,24 @@ export const playgroundPage: Page = {
     };
 
     // ---------- state ----------
+    /** 매 프레임 갱신되는 값용 고정폭 포맷: 1e-12 같은 수치 잡음은 0으로, 폭은 항상 동일 → 표가 흔들리지 않음 */
+    const sf = (x: number) => {
+      const v = Math.abs(x) < 5e-4 ? 0 : x;
+      const s = Math.abs(v) >= 1e4 ? v.toExponential(1) : v.toFixed(3);
+      return s.padStart(8, ' ');
+    };
+    const sfv = (arr: Float64Array) => Array.from(arr).map(sf).join(' ');
     const buildState = () => {
       const m = model!;
       stateEls = [];
+      view.opt.enableflags |= 2; // mjENBL_ENERGY: 에너지 표시용
       const tbl = h('table', { class: 'kv state' }, h('tr', null, h('th', null, '관절'), h('th', null, '종류'), h('th', null, 'qpos'), h('th', null, 'qvel')));
       for (let j = 0; j < m.njnt; j++) {
         const t = m.jnt_type[j], qa = m.jnt_qposadr[j], da = m.jnt_dofadr[j];
         const nq = t === 0 ? 7 : t === 1 ? 4 : 1, nv = t === 0 ? 6 : t === 1 ? 3 : 1;
         const q = h('td', { class: 'mono' }), v = h('td', { class: 'mono' });
-        stateEls.push({ el: q, get: (d) => Array.from(d.qpos.subarray(qa, qa + nq) as Float64Array).map((x) => fmt(x, 3)).join(' ') });
-        stateEls.push({ el: v, get: (d) => Array.from(d.qvel.subarray(da, da + nv) as Float64Array).map((x) => fmt(x, 3)).join(' ') });
+        stateEls.push({ el: q, get: (d) => sfv(d.qpos.subarray(qa, qa + nq) as Float64Array) });
+        stateEls.push({ el: v, get: (d) => sfv(d.qvel.subarray(da, da + nv) as Float64Array) });
         tbl.appendChild(h('tr', null, h('th', null, names.joint(j)), h('td', null, JNT_NAMES[t]), q, v));
       }
       const box = h('div', null, panel('관절 상태', 'concept-body-geom-joint', tbl));
@@ -187,7 +195,7 @@ export const playgroundPage: Page = {
         for (let s = 0; s < m.nsensor; s++) {
           const adr = m.sensor_adr[s], dim = m.sensor_dim[s];
           const td = h('td', { class: 'mono' });
-          stateEls.push({ el: td, get: (d) => Array.from(d.sensordata.subarray(adr, adr + dim) as Float64Array).map((x) => fmt(x, 3)).join(' ') });
+          stateEls.push({ el: td, get: (d) => sfv(d.sensordata.subarray(adr, adr + dim) as Float64Array) });
           st.appendChild(h('tr', null, h('th', null, names.sensor(s)), td));
         }
         box.appendChild(panel('센서', 'concept-sensors', st));
@@ -197,7 +205,7 @@ export const playgroundPage: Page = {
       add('시간', (d) => d.time.toFixed(4) + ' s');
       add('접촉 수 (ncon)', (d) => String(d.ncon));
       add('제약 수 (nefc)', (d) => String(d.nefc));
-      add('에너지 (위치/운동)', (d) => { const e = d.energy; return e ? `${fmt(e[0])} / ${fmt(e[1])}` : '-'; });
+      add('에너지 (위치/운동)', (d) => { const e = d.energy; return e ? `${sf(e[0]).trim()} / ${sf(e[1]).trim()} J` : '-'; });
       box.appendChild(panel('시뮬레이션', 'concept-solver-options', misc));
       return box;
     };
