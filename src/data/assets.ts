@@ -2221,12 +2221,12 @@ export const BUILTIN_ASSETS: BuiltinAsset[] = [
     hosted: { dir: 'hosted/tortoise-skin-v5/', main: 'scene.xml', size: '6.2 MB', thumb: 'hosted/tortoise-skin-v5/thumb.jpg' },
   },
   {
-    id: 'tortoise-tracked', name: '궤도 거북이 (숨은 궤도 구동)', nameEn: 'Tortoise on Hidden Tracks', category: 'robot',
-    description: '로봇 거북이(실사 메시)의 배 아래에 높이 2 cm·폭 17 cm짜리 소형 궤도 구동부를 숨겨 넣은 모델입니다. 배 바닥이 지면 위 약 2.2 cm까지 내려와 궤도를 덮으므로 밖에서는 궤도가 보이지 않습니다. 이동은 궤도(left_drive/right_drive 속도 서보, 차동 조향)가 하고, 다리 서보의 0점을 접어서 든 자세로 옮기고 다리 충돌을 꺼서 다리는 공중에서 걷는 흉내만 냅니다. 총 20 kg. 낮은 궤도가 넘을 수 있게 잔디 요철은 원래의 30%입니다. 스크립트 → "궤도 거북이: 키보드 조종 / 순찰 미션" 템플릿을 쓰세요.',
-    tags: ['거북이', 'tortoise', '궤도', 'crawler', '텍스처 메시', '숨은 구동부'],
+    id: 'tortoise-tracked', name: '궤도 거북이 (배 아래 궤도)', nameEn: 'Tortoise on Tracks', category: 'robot',
+    description: '로봇 거북이(실사 메시)의 배 바로 아래에 길이 43 cm·높이 6.5 cm 궤도 구동부(좌우 각 바퀴 5개, 톱니 벨트)를 단 모델입니다. 이동은 궤도(left_drive/right_drive 속도 서보, 차동 조향)가 하고, 다리 서보의 0점을 살짝 접어 든 자세로 옮기고 다리 충돌을 꺼서 다리는 땅에 닿지 않은 채 걷는 흉내만 냅니다. 총 20 kg. 잔디 요철은 원래의 60%입니다. 스크립트 → "궤도 거북이: 키보드 조종 / 순찰 미션" 템플릿을 쓰세요.',
+    tags: ['거북이', 'tortoise', '궤도', 'crawler', '텍스처 메시'],
     features: ['skin (bone-weighted textured mesh)', 'equality joint coupling (track)', 'velocity actuator (skid steer)', 'general actuator with affine bias (servo zero offset)', 'contype/conaffinity (non-contact legs)', 'studio:track belts'],
     xml: '',
-    hosted: { dir: 'hosted/tortoise-tracked-v1/', main: 'scene.xml', size: '6.2 MB', thumb: 'hosted/tortoise-tracked-v1/thumb.jpg' },
+    hosted: { dir: 'hosted/tortoise-tracked-v2/', main: 'scene.xml', size: '6.2 MB', thumb: 'hosted/tortoise-tracked-v2/thumb.jpg' },
   },
   {
     id: 'tracked-drive-skin', name: '궤도형 구동부 (실사 메시)', nameEn: 'Tracked Drive Unit (textured mesh)', category: 'robot',

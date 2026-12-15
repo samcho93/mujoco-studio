@@ -95,9 +95,9 @@ const wasReset = (t) => { const r = t < _lastT; _lastT = t; return r; };
 
 
 const TT_CORE = TORTOISE_CORE + `
-// ===== 궤도 거북이 도우미: 액추에이터 0..14 = 다리·목(위 엔진), 15 = left_drive, 16 = right_drive (rad/s, -35..35)
-// 다리 서보의 0점은 '접어서 든 자세'라 걸음 동작을 그대로 줘도 발이 땅에 닿지 않습니다 (배 아래 숨은 궤도로 이동).
-const TR = 0.0095, TMAXW = 35, TTRACK = 0.55;   // 바퀴 반지름, 최대 궤도 속도, 유효 궤도 간격(미끄럼 포함)
+// ===== 궤도 거북이 도우미: 액추에이터 0..14 = 다리·목(위 엔진), 15 = left_drive, 16 = right_drive (rad/s, -11..11)
+// 다리 서보의 0점은 '살짝 접어 든 자세'라 걸음 동작을 그대로 줘도 발이 땅에 닿지 않습니다 (배 아래 궤도로 이동).
+const TR = 0.031, TMAXW = 11, TTRACK = 0.42;    // 바퀴 반지름, 최대 궤도 속도, 유효 궤도 간격(미끄럼 포함)
 const yaw = (q) => Math.atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] * q[5] + q[6] * q[6]));
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function drive(data, v, w) {                     // v m/s (+ 앞), w rad/s (+ 왼쪽)
@@ -383,7 +383,7 @@ function control(model, data, t) {
   tt_keys: {
     label: '궤도 거북이: 키보드 조종',
     code: TT_CORE + `
-// 에셋 라이브러리의 "궤도 거북이"용. 배 아래 숨은 궤도로 달리고, 다리는 공중에서 걷는 흉내만 냅니다.
+// 에셋 라이브러리의 "궤도 거북이"용. 배 아래 궤도로 달리고, 다리는 공중에서 걷는 흉내만 냅니다.
 //   W / S : 전진 / 후진      A / D : 왼쪽 / 오른쪽 회전      Shift : 빠르게      (뷰 화면을 한 번 클릭한 뒤)
 const SPEED = 0.12, FAST = 0.3, TURN = 0.8, ACCEL = 2.0;
 const keys = window.__trackKeys || (window.__trackKeys = {});
