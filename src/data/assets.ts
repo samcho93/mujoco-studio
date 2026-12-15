@@ -1447,6 +1447,259 @@ ${[['book_red', '0.8 0.2 0.2 1', 0.83], ['book_blue', '0.2 0.35 0.8 1', 0.87], [
 // registry
 // ---------------------------------------------------------------------------
 
+// 궤도형 구동부: GLB(Tripo) 메시 분석으로 만든 모델 (models/tracked_drive/build_drive.py 로 생성)
+const trackedDrive = `<mujoco model="tracked_drive">
+  <!-- 궤도형(크롤러) 구동부 : GLB 분석 → 프리미티브 재구성. 같은 쪽 바퀴는 equality 로 연동(궤도 벨트 근사),
+       left_drive / right_drive 속도 서보로 차동 조향. -->
+  <compiler angle="degree" autolimits="true"/>
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="5"/>
+
+  <default>
+    <geom contype="0" conaffinity="0" density="0"/>
+    <default class="vis"><geom group="2"/></default>
+    <default class="alu"><geom group="2" rgba="0.78 0.8 0.83 1" mass="0.5"/></default>
+    <default class="motor"><geom group="2" rgba="0.08 0.08 0.09 1"/></default>
+    <default class="belt"><geom group="2" rgba="0.07 0.07 0.07 1"/></default>
+    <default class="lug"><geom group="2" rgba="0.12 0.12 0.12 1"/></default>
+    <default class="tread">
+      <geom contype="1" conaffinity="0" group="2" rgba="0.06 0.06 0.065 1" friction="1.2 0.01 0.001" mass="0.6" condim="4"/>
+    </default>
+    <default class="wheel"><joint axis="0 1 0" damping="0.02" armature="0.01"/></default>
+  </default>
+
+  <statistic center="1 0 0.3" extent="3.5"/>
+  <visual><headlight diffuse="0.6 0.6 0.6" ambient="0.35 0.35 0.35"/><global azimuth="-140" elevation="-22"/></visual>
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.32 0.36 0.4" rgb2="0.26 0.29 0.33" width="512" height="512"/>
+    <material name="grid" texture="grid" texrepeat="10 10" reflectance="0.05"/>
+  </asset>
+  <worldbody>
+    <light pos="0 0 4" dir="0 0 -1" directional="true"/>
+    <geom name="floor" type="plane" size="0 0 0.05" material="grid" contype="1" conaffinity="1" condim="3"/>
+    <!-- 장애물: 경사로, 턱, 흩어진 블록 -->
+    <geom name="ramp" type="box" size="0.6 0.6 0.02" pos="3 0 0.12" euler="0 -12 0" rgba="0.6 0.5 0.35 1" contype="1" conaffinity="1"/>
+    <geom name="ramp_top" type="box" size="0.5 0.6 0.13" pos="4.05 0 0.13" rgba="0.6 0.5 0.35 1" contype="1" conaffinity="1"/>
+    <geom name="step" type="box" size="0.15 0.8 0.04" pos="1.6 0 0.04" rgba="0.5 0.52 0.55 1" contype="1" conaffinity="1"/>
+    <geom type="box" size="0.05 0.05 0.03" pos="1.0 0.35 0.03" rgba="0.8 0.4 0.2 1" contype="1" conaffinity="1"/>
+    <geom type="box" size="0.05 0.05 0.03" pos="1.1 -0.3 0.03" rgba="0.8 0.4 0.2 1" contype="1" conaffinity="1"/>
+    <body name="chassis" pos="0 0 0.002">
+      <freejoint/>
+      <inertial pos="0 0 0.2" mass="18" diaginertia="1.1 1.6 2.4"/>
+      <camera name="chase" pos="-1.8 0 0.9" xyaxes="0 -1 0 0.42 0 0.91" mode="trackcom"/>
+      <site name="imu" pos="0 0 0.25"/>
+      <geom class="alu" type="box" size="0.47 0.016 0.016" pos="0 0.27 0.3"/>
+      <geom class="alu" type="box" size="0.47 0.016 0.016" pos="0 -0.27 0.3"/>
+      <geom class="alu" type="box" size="0.016 0.27 0.016" pos="0.47 0 0.3"/>
+      <geom class="alu" type="box" size="0.016 0.27 0.016" pos="-0.47 0 0.3"/>
+      <geom class="alu" type="box" size="0.016 0.27 0.016" pos="0.05 0 0.3"/>
+      <geom class="alu" type="box" size="0.016 0.016 0.07" pos="0.4 0.27 0.225"/>
+      <geom class="alu" type="box" size="0.016 0.016 0.07" pos="0.4 -0.27 0.225"/>
+      <geom class="alu" type="box" size="0.016 0.016 0.07" pos="-0.4 0.27 0.225"/>
+      <geom class="alu" type="box" size="0.016 0.016 0.07" pos="-0.4 -0.27 0.225"/>
+      <geom name="deck" class="alu" type="box" size="0.42 0.26 0.006" pos="0 0 0.17" rgba="0.55 0.57 0.6 1" mass="2"/>
+      <geom class="alu" type="box" size="0.395 0.006 0.08" pos="0 0.28 0.18"/>
+      <geom class="alu" type="box" size="0.395 0.006 0.08" pos="0 -0.28 0.18"/>
+      <geom class="vis" type="cylinder" size="0.008 0.36" pos="0.365 0 0.135" zaxis="0 1 0" rgba="0.15 0.15 0.15 1"/>
+      <geom class="vis" type="cylinder" size="0.008 0.36" pos="-0.365 0 0.135" zaxis="0 1 0" rgba="0.15 0.15 0.15 1"/>
+      <geom class="motor" type="box" size="0.075 0.055 0.05" pos="-0.325 0.145 0.28" mass="1.5"/>
+      <geom class="motor" type="box" size="0.075 0.055 0.05" pos="-0.325 -0.145 0.28" mass="1.5"/>
+      <geom class="vis" type="cylinder" size="0.012 0.03" pos="-0.345 0.145 0.36" rgba="0.8 0.8 0.82 1"/>
+      <geom class="vis" type="cylinder" size="0.012 0.03" pos="-0.345 -0.145 0.36" rgba="0.8 0.8 0.82 1"/>
+
+      <!-- 왼쪽 궤도 -->
+      <geom class="vis" type="box" size="0.365 0.006 0.095" pos="0 0.27 0.135" rgba="0.55 0.57 0.6 1"/>
+      <geom class="belt" type="box" size="0.365 0.06 0.009" pos="0 0.36 0.261"/>
+      <geom class="belt" type="box" size="0.365 0.06 0.009" pos="0 0.36 0.009"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.365 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.365 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.3346 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.3346 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.3042 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.3042 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2737 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2737 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2433 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2433 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2129 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2129 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1825 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1825 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1521 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1521 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1217 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1217 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.09125 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.09125 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.06083 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.06083 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.03042 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.03042 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.03042 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.03042 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.06083 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.06083 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.09125 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.09125 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.1217 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.1217 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.1521 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.1521 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.1825 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.1825 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.2129 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.2129 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.2433 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.2433 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.2737 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.2737 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.3042 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.3042 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.3346 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.3346 0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.365 0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.365 0.36 0.004"/>
+      <body name="left_idler" pos="0.365 0.36 0.135">
+        <joint name="left_idler_spin" class="wheel"/>
+        <geom name="left_idler_tread" class="tread" type="cylinder" size="0.135 0.06" zaxis="0 1 0"/>
+        <geom class="vis" type="cylinder" size="0.0675 0.063" zaxis="0 1 0" rgba="0.2 0.2 0.22 1"/>
+        <geom class="vis" type="box" size="0.06075 0.066 0.01" rgba="0.45 0.46 0.48 1"/>
+        <geom class="vis" type="box" size="0.01 0.066 0.06075" rgba="0.45 0.46 0.48 1"/>
+      </body>
+      <body name="left_road1" pos="0.1217 0.36 0.135">
+        <joint name="left_road1_spin" class="wheel"/>
+        <geom name="left_road1_tread" class="tread" type="cylinder" size="0.135 0.06" zaxis="0 1 0"/>
+        <geom class="vis" type="cylinder" size="0.0675 0.063" zaxis="0 1 0" rgba="0.2 0.2 0.22 1"/>
+        <geom class="vis" type="box" size="0.06075 0.066 0.01" rgba="0.45 0.46 0.48 1"/>
+        <geom class="vis" type="box" size="0.01 0.066 0.06075" rgba="0.45 0.46 0.48 1"/>
+      </body>
+      <body name="left_road2" pos="-0.1217 0.36 0.135">
+        <joint name="left_road2_spin" class="wheel"/>
+        <geom name="left_road2_tread" class="tread" type="cylinder" size="0.135 0.06" zaxis="0 1 0"/>
+        <geom class="vis" type="cylinder" size="0.0675 0.063" zaxis="0 1 0" rgba="0.2 0.2 0.22 1"/>
+        <geom class="vis" type="box" size="0.06075 0.066 0.01" rgba="0.45 0.46 0.48 1"/>
+        <geom class="vis" type="box" size="0.01 0.066 0.06075" rgba="0.45 0.46 0.48 1"/>
+      </body>
+      <body name="left_sprocket" pos="-0.365 0.36 0.135">
+        <joint name="left_sprocket_spin" class="wheel"/>
+        <geom name="left_sprocket_tread" class="tread" type="cylinder" size="0.135 0.06" zaxis="0 1 0"/>
+        <geom class="vis" type="cylinder" size="0.0675 0.063" zaxis="0 1 0" rgba="0.2 0.2 0.22 1"/>
+        <geom class="vis" type="box" size="0.06075 0.066 0.01" rgba="0.45 0.46 0.48 1"/>
+        <geom class="vis" type="box" size="0.01 0.066 0.06075" rgba="0.45 0.46 0.48 1"/>
+          <geom class="vis" type="cylinder" size="0.07425 0.012" pos="0 -0.075 0" zaxis="0 1 0" rgba="0.25 0.25 0.27 1"/>
+      </body>
+
+      <!-- 오른쪽 궤도 -->
+      <geom class="vis" type="box" size="0.365 0.006 0.095" pos="0 -0.27 0.135" rgba="0.55 0.57 0.6 1"/>
+      <geom class="belt" type="box" size="0.365 0.06 0.009" pos="0 -0.36 0.261"/>
+      <geom class="belt" type="box" size="0.365 0.06 0.009" pos="0 -0.36 0.009"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.365 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.365 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.3346 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.3346 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.3042 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.3042 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2737 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2737 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2433 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2433 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2129 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2129 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1825 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1825 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1521 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1521 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1217 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1217 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.09125 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.09125 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.06083 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.06083 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.03042 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.03042 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.03042 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.03042 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.06083 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.06083 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.09125 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.09125 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.1217 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.1217 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.1521 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.1521 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.1825 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.1825 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.2129 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.2129 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.2433 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.2433 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.2737 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.2737 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.3042 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.3042 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.3346 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.3346 -0.36 0.004"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.365 -0.36 0.274"/>
+      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.365 -0.36 0.004"/>
+      <body name="right_idler" pos="0.365 -0.36 0.135">
+        <joint name="right_idler_spin" class="wheel"/>
+        <geom name="right_idler_tread" class="tread" type="cylinder" size="0.135 0.06" zaxis="0 1 0"/>
+        <geom class="vis" type="cylinder" size="0.0675 0.063" zaxis="0 1 0" rgba="0.2 0.2 0.22 1"/>
+        <geom class="vis" type="box" size="0.06075 0.066 0.01" rgba="0.45 0.46 0.48 1"/>
+        <geom class="vis" type="box" size="0.01 0.066 0.06075" rgba="0.45 0.46 0.48 1"/>
+      </body>
+      <body name="right_road1" pos="0.1217 -0.36 0.135">
+        <joint name="right_road1_spin" class="wheel"/>
+        <geom name="right_road1_tread" class="tread" type="cylinder" size="0.135 0.06" zaxis="0 1 0"/>
+        <geom class="vis" type="cylinder" size="0.0675 0.063" zaxis="0 1 0" rgba="0.2 0.2 0.22 1"/>
+        <geom class="vis" type="box" size="0.06075 0.066 0.01" rgba="0.45 0.46 0.48 1"/>
+        <geom class="vis" type="box" size="0.01 0.066 0.06075" rgba="0.45 0.46 0.48 1"/>
+      </body>
+      <body name="right_road2" pos="-0.1217 -0.36 0.135">
+        <joint name="right_road2_spin" class="wheel"/>
+        <geom name="right_road2_tread" class="tread" type="cylinder" size="0.135 0.06" zaxis="0 1 0"/>
+        <geom class="vis" type="cylinder" size="0.0675 0.063" zaxis="0 1 0" rgba="0.2 0.2 0.22 1"/>
+        <geom class="vis" type="box" size="0.06075 0.066 0.01" rgba="0.45 0.46 0.48 1"/>
+        <geom class="vis" type="box" size="0.01 0.066 0.06075" rgba="0.45 0.46 0.48 1"/>
+      </body>
+      <body name="right_sprocket" pos="-0.365 -0.36 0.135">
+        <joint name="right_sprocket_spin" class="wheel"/>
+        <geom name="right_sprocket_tread" class="tread" type="cylinder" size="0.135 0.06" zaxis="0 1 0"/>
+        <geom class="vis" type="cylinder" size="0.0675 0.063" zaxis="0 1 0" rgba="0.2 0.2 0.22 1"/>
+        <geom class="vis" type="box" size="0.06075 0.066 0.01" rgba="0.45 0.46 0.48 1"/>
+        <geom class="vis" type="box" size="0.01 0.066 0.06075" rgba="0.45 0.46 0.48 1"/>
+          <geom class="vis" type="cylinder" size="0.07425 0.012" pos="0 0.075 0" zaxis="0 1 0" rgba="0.25 0.25 0.27 1"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <equality>
+    <joint joint1="left_idler_spin" joint2="left_sprocket_spin" polycoef="0 1 0 0 0" solref="0.005 1"/>
+    <joint joint1="left_road1_spin" joint2="left_sprocket_spin" polycoef="0 1 0 0 0" solref="0.005 1"/>
+    <joint joint1="left_road2_spin" joint2="left_sprocket_spin" polycoef="0 1 0 0 0" solref="0.005 1"/>
+    <joint joint1="right_idler_spin" joint2="right_sprocket_spin" polycoef="0 1 0 0 0" solref="0.005 1"/>
+    <joint joint1="right_road1_spin" joint2="right_sprocket_spin" polycoef="0 1 0 0 0" solref="0.005 1"/>
+    <joint joint1="right_road2_spin" joint2="right_sprocket_spin" polycoef="0 1 0 0 0" solref="0.005 1"/>
+  </equality>
+
+  <actuator>
+    <velocity name="left_drive" joint="left_sprocket_spin" kv="25" ctrlrange="-12.0 12.0" forcerange="-60 60"/>
+    <velocity name="right_drive" joint="right_sprocket_spin" kv="25" ctrlrange="-12.0 12.0" forcerange="-60 60"/>
+  </actuator>
+
+  <sensor>
+    <framepos name="chassis_pos" objtype="body" objname="chassis"/>
+    <velocimeter name="chassis_vel" site="imu"/>
+    <gyro name="chassis_gyro" site="imu"/>
+    <jointvel name="left_speed" joint="left_sprocket_spin"/>
+    <jointvel name="right_speed" joint="right_sprocket_spin"/>
+  </sensor>
+</mujoco>
+`;
+
 // 로봇 거북이: 실제 영상 분석으로 만든 모델 (models/robot_tortoise/build_tortoise.py 로 생성)
 const robotTortoise = `<mujoco model="robot_tortoise">
   <!--
@@ -1914,6 +2167,13 @@ export const BUILTIN_ASSETS: BuiltinAsset[] = [
     tags: ['거북이', 'tortoise', '4족', '보행', '영상 분석'],
     features: ['free joint', 'convex mesh (inline vertex)', '3-DOF legs (hip yaw/pitch + knee/elbow) + neck slide', 'position actuator', 'touch sensor', 'framequat/velocimeter', 'keyframe'],
     xml: robotTortoise,
+  },
+  {
+    id: 'tracked-drive', name: '궤도형 구동부 (크롤러)', nameEn: 'Tracked Drive Unit', category: 'robot',
+    description: '3D 모델(GLB)을 분석해 치수를 재고 프리미티브로 다시 만든 궤도형 구동부입니다. 알루미늄 사각 프레임, 메쉬 데크, 뒤쪽 구동 모터 2개, 좌우 고무 궤도를 갖췄습니다. 같은 쪽 바퀴 5개를 equality로 함께 돌려 궤도 벨트를 흉내내고, left_drive / right_drive 속도 서보로 차동(스키드) 조향합니다. 슬라이더로 직접 몰거나 스크립트 → "궤도 차량 주행" 템플릿으로 턱·경사로를 넘어 보세요.',
+    tags: ['궤도', 'crawler', 'track', '구동부', '차동 조향', '모바일 로봇', 'GLB 분석'],
+    features: ['free joint', 'equality joint coupling (track belt)', 'velocity actuator (skid steer)', 'condim 4 friction', 'velocimeter/gyro/jointvel sensor'],
+    xml: trackedDrive,
   },
   // physics
   {
