@@ -2208,11 +2208,11 @@ export const BUILTIN_ASSETS: BuiltinAsset[] = [
   },
   {
     id: 'robot-tortoise-skin', name: '로봇 거북이 (실사 메시)', nameEn: 'Robot Tortoise (textured mesh)', category: 'robot',
-    description: '실사 거북이 3D 메시(490만 삼각형 GLB)를 등껍질·머리·다리 기둥 6부위로 잘라 단순화하고, 로봇 거북이와 같은 관절(15개 위치 서보)에 입힌 모델입니다. 텍스처가 있는 메시라 사이트에서 파일 묶음을 받아 엽니다. 관절 이름과 순서가 같아 스크립트 → "로봇 거북이 걷기" 템플릿으로 그대로 걷습니다. 충돌은 등껍질 볼록 껍질·다리 캡슐·발 타원체(그룹 3)로 처리합니다.',
+    description: '실사 거북이 3D 메시(490만 삼각형 GLB)를 하나의 스킨 메시(6만 삼각형)로 단순화해 로봇 거북이와 같은 관절(15개 위치 서보)에 입힌 모델입니다. 정점이 등껍질·목·다리 뼈를 가중치로 섞어 따라가므로(<skin>) 다리와 목이 움직여도 이음매가 벌어지지 않습니다. 텍스처가 있는 메시라 사이트에서 파일 묶음을 받아 엽니다. 관절 이름과 순서가 같아 스크립트 → "로봇 거북이 걷기" 템플릿으로 그대로 걷습니다. 충돌은 등껍질 볼록 껍질·다리 캡슐·발 타원체(그룹 3)로 처리합니다.',
     tags: ['거북이', 'tortoise', '4족', '보행', '텍스처 메시', 'GLB'],
-    features: ['textured mesh (.msh + PNG)', 'visual/collision geom split', 'free joint', 'position actuator', 'touch sensor', 'keyframe'],
+    features: ['skin (bone-weighted textured mesh .skn + PNG)', 'visual/collision split', 'free joint', 'position actuator', 'touch sensor', 'keyframe'],
     xml: '',
-    hosted: { dir: 'hosted/tortoise-skin-v3/', main: 'scene.xml', size: '5.9 MB', thumb: 'hosted/tortoise-skin-v3/thumb.jpg' },
+    hosted: { dir: 'hosted/tortoise-skin-v4/', main: 'scene.xml', size: '6.2 MB', thumb: 'hosted/tortoise-skin-v4/thumb.jpg' },
   },
   {
     id: 'tracked-drive-skin', name: '궤도형 구동부 (실사 메시)', nameEn: 'Tracked Drive Unit (textured mesh)', category: 'robot',

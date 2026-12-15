@@ -53,7 +53,6 @@ def leg(name, kind):
         <geom class="col" type="capsule" fromto="0 0 0 {v3(up)}" size="0.04" mass="0.7"/>
         <body name="{b2}" pos="{v3(up)}">
           <joint name="{name}_{j3}" class="leg" axis="0 1 0" range="-40 60"/>
-          <geom class="skin" mesh="{name}" euler="0 0 {f(-math.degrees(yaw))}"/>
           <geom class="col" type="capsule" fromto="0 0 0 {f(foot[0] * 0.8)} {f(foot[1] * 0.8)} {f(fz + 0.065)}" size="0.045" mass="0.6"/>
           <geom name="{name}_foot" class="foot" type="ellipsoid" size="0.062 0.058 0.03" pos="{f(foot[0])} {f(foot[1])} {f(fz)}"/>
           <site name="{name}_foot_site" type="ellipsoid" pos="{f(foot[0])} {f(foot[1])} {f(fz)}" size="0.07 0.066 0.04" rgba="1 0.2 0.2 0.2" group="4"/>
@@ -61,7 +60,8 @@ def leg(name, kind):
       </body>"""
 
 
-def build():
+def build(skin=True):
+    skin = SKIN_XML if skin else ""
     hull = np.load(HERE / "assets" / "_shell_hull.npy")
     neck = np.array(RIG["neck"]) - (0, 0, Z)
     legs = "".join(leg(n, n.split("_")[0]) for n in ("front_l", "front_r", "hind_l", "hind_r"))
@@ -109,12 +109,6 @@ def build():
 {_HF_ASSET}
     <texture name="skin" type="2d" file="tortoise_skin.png"/>
     <material name="skin" texture="skin" specular="0.2" shininess="0.3"/>
-    <mesh name="body" file="body.msh" inertia="shell"/>
-    <mesh name="head" file="head.msh" inertia="shell"/>
-    <mesh name="front_l" file="front_l.msh" inertia="shell"/>
-    <mesh name="front_r" file="front_r.msh" inertia="shell"/>
-    <mesh name="hind_l" file="hind_l.msh" inertia="shell"/>
-    <mesh name="hind_r" file="hind_r.msh" inertia="shell"/>
     <mesh name="shell_hull" vertex="{' '.join(f(x) for x in hull.ravel())}"/>
   </asset>
 
@@ -124,7 +118,6 @@ def build():
 {_HF_GEOMS}
     <body name="shell" pos="0 0 {f(Z)}">
       <freejoint name="root"/>
-      <geom name="body_skin" class="skin" mesh="body"/>
       <geom name="shell_col" class="col" type="mesh" mesh="shell_hull" mass="{f(14 - BALLAST_M)}"/>
       <!-- 내부 배터리·제어보드: 무게중심을 네 발 가운데로 (시각·충돌 없음) -->
       <geom name="battery" type="box" size="0.1 0.12 0.03" pos="{f(BALLAST_X)} 0 0.0" mass="{f(BALLAST_M)}" contype="0" conaffinity="0" group="4" rgba="0.2 0.3 0.8 0.5"/>
@@ -134,14 +127,13 @@ def build():
         <joint name="neck_extend" type="slide" axis="1 0 0" range="-0.07 0.02" damping="20"/>
         <joint name="neck_yaw" axis="0 0 1" range="-35 35" damping="1" armature="0.01"/>
         <joint name="neck_pitch" axis="0 1 0" range="-30 30" damping="1" armature="0.01"/>
-        <geom name="head_skin" class="skin" mesh="head"/>
         <geom name="head_col" class="col" type="ellipsoid" size="0.09 0.055 0.05" pos="0.12 0 0.005" mass="0.7"/>
         <site name="head_site" pos="0.2 0 0" size="0.01"/>
       </body>
 {legs}
     </body>
   </worldbody>
-
+{skin}
   <contact>
     {nl.join(excl)}
   </contact>
@@ -164,14 +156,47 @@ def build():
 """
 
 
+SKIN_XML = """
+  <!-- 보이는 몸: 하나의 스킨 메시. 정점이 등껍질·목·다리 아래 마디(뼈)를 가중치로 섞어 따라가므로
+       다리와 목이 움직여도 이음매가 찢어지지 않고 늘어난다. (make_skin.py → tortoise.skn) -->
+  <deformable>
+    <skin name="tortoise" file="tortoise.skn" material="skin"/>
+  </deformable>
+"""
+
+
+def write_skn(xml_noskin):
+    """바인드 자세 = 기본 자세(qpos0)에서 각 뼈 몸체의 월드 위치·방향. 정점은 같은 자세의 월드 좌표."""
+    import struct
+    import mujoco
+    spec_dir = HERE / "_bind.xml"
+    spec_dir.write_text(xml_noskin, encoding="utf-8")
+    m = mujoco.MjModel.from_xml_path(str(spec_dir)); spec_dir.unlink()
+    d = mujoco.MjData(m); mujoco.mj_forward(m, d)
+    z = np.load(HERE / "assets" / "_skin.npz")
+    vert, uv, face, W, bones = z["vert"], z["uv"], z["face"], z["weight"], z["bones"]
+    with open(HERE / "assets" / "tortoise.skn", "wb") as fh:
+        fh.write(struct.pack("<4i", len(vert), len(uv), len(face), len(bones)))
+        fh.write(np.asarray(vert, "<f4").tobytes()); fh.write(np.asarray(uv, "<f4").tobytes())
+        fh.write(np.asarray(face, "<i4").tobytes())
+        for k, b in enumerate(bones):
+            bid = m.body(str(b)).id
+            ids = np.nonzero(W[:, k] > 1e-4)[0]
+            fh.write(str(b).encode().ljust(40, b"\0"))
+            fh.write(np.asarray(d.xpos[bid], "<f4").tobytes()); fh.write(np.asarray(d.xquat[bid], "<f4").tobytes())
+            fh.write(struct.pack("<i", len(ids)))
+            fh.write(np.asarray(ids, "<i4").tobytes()); fh.write(np.asarray(W[ids, k], "<f4").tobytes())
+
+
 if __name__ == "__main__":
     import shutil
+    write_skn(build(skin=False))
     (HERE / "scene.xml").write_text(build(), encoding="utf-8")
     # 웹 Studio 라이브러리용 사본 (public/ → 사이트에 그대로 올라감)
-    site = HERE.parents[1] / "public" / "hosted" / "tortoise-skin-v3"
+    site = HERE.parents[1] / "public" / "hosted" / "tortoise-skin-v4"
     (site / "assets").mkdir(parents=True, exist_ok=True)
     shutil.copy(HERE / "scene.xml", site / "scene.xml")
     for p in (HERE / "assets").glob("*"):
-        if not p.name.startswith("_"):
+        if not p.name.startswith("_") and p.suffix != ".msh":   # 옛 부위별 메시는 쓰지 않음
             shutil.copy(p, site / "assets" / p.name)
-    print("wrote scene.xml (+ public/hosted/tortoise-skin-v3)")
+    print("wrote scene.xml (+ public/hosted/tortoise-skin-v4)")

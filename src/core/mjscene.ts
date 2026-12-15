@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Viewport, disposeObject } from './viewport';
 import { GEOM, mj, MjModel, MjData, Names } from './mujoco';
 import { parseTracks, TrackVisual } from './tracks';
+import { SkinSet } from './skins';
 
 export interface ViewOptions {
   shadows: boolean;
@@ -49,6 +50,7 @@ export class MjScene {
   private perturbLine: THREE.Line;
   private textures: THREE.Texture[] = [];
   private tracks: TrackVisual[] = [];
+  private skins: SkinSet | null = null;
   private trackHidden = new Set<number>();
   private selectedBody = -1;
   opts: ViewOptions;
@@ -105,9 +107,10 @@ export class MjScene {
     return tex;
   }
 
-  private material(g: number): THREE.MeshStandardMaterial {
+  /** g = geom id. 스킨처럼 geom 이 아닌 경우 g = -1 과 matid·rgba 를 직접 준다. */
+  private material(g: number, skin?: { matid: number; rgba: number[] }): THREE.MeshStandardMaterial {
     const m = this.model;
-    const matid = m.geom_matid[g];
+    const matid = skin ? skin.matid : m.geom_matid[g];
     let rgba: number[];
     let tex: THREE.Texture | null = null;
     let repeat = [1, 1];
@@ -126,6 +129,8 @@ export class MjScene {
       const shin = m.mat_shininess?.[matid] ?? 0.5;
       rough = Math.max(0.15, 1 - shin * 0.8 - spec * 0.1);
       metal = Math.min(0.8, (m.mat_reflectance?.[matid] ?? 0) * 1.2);
+    } else if (skin) {
+      rgba = skin.rgba;
     } else {
       const r = m.geom_rgba;
       rgba = [r[g * 4], r[g * 4 + 1], r[g * 4 + 2], r[g * 4 + 3]];
@@ -140,7 +145,7 @@ export class MjScene {
       const t = tex.clone();
       t.needsUpdate = true;
       this.textures.push(t);
-      const type = m.geom_type[g];
+      const type = g >= 0 ? m.geom_type[g] : -1;
       if (type === GEOM.PLANE) {
         const sx = m.geom_size[g * 3] || this.extent * 5, sy = m.geom_size[g * 3 + 1] || this.extent * 5;
         if (uniform) t.repeat.set(repeat[0] * sx * 2, repeat[1] * sy * 2);
@@ -151,7 +156,7 @@ export class MjScene {
         t.repeat.set(repeat[0] * m.hfield_size[h * 4] * 2, repeat[1] * m.hfield_size[h * 4 + 1] * 2);
       } else t.repeat.set(repeat[0], repeat[1]);
       mat.map = t;
-      if (m.geom_type[g] !== GEOM.PLANE) mat.color.set(0xffffff).multiply(new THREE.Color().setRGB(rgba[0], rgba[1], rgba[2]));
+      if (type !== GEOM.PLANE) mat.color.set(0xffffff).multiply(new THREE.Color().setRGB(rgba[0], rgba[1], rgba[2]));
     }
     (mat as any).userData.baseOpacity = rgba[3];
     return mat;
@@ -292,6 +297,13 @@ export class MjScene {
       this.geomGroup.push(m.geom_group[g]);
       this.group.add(mesh);
     }
+    // 스킨 (<deformable><skin>): 뼈 가중치로 휘는 메시
+    if ((m.nskin ?? 0) > 0) {
+      try {
+        this.skins = new SkinSet(m, (matid, rgba) => this.material(-1, { matid, rgba }));
+        this.group.add(this.skins.group);
+      } catch (e) { console.warn('skin', e); this.skins = null; }
+    }
     // 움직이는 궤도 벨트 (<custom><text name="studio:track:..."> 선언)
     try {
       const specs = parseTracks(m);
@@ -374,6 +386,15 @@ export class MjScene {
       mat.depthWrite = op >= 0.999;
       mat.needsUpdate = true;
     });
+    this.skins?.meshes.forEach((sk, i) => {
+      const grp = this.skins!.groupOf(i);
+      sk.visible = grp >= 0 && grp < 6 ? o.groups[grp] : true;
+      const mat = sk.material as THREE.MeshStandardMaterial;
+      mat.wireframe = o.wireframe;
+      const base = (mat as any).userData.baseOpacity ?? 1;
+      const op = o.transparent ? Math.min(base, 0.35) : base;
+      mat.opacity = op; mat.transparent = op < 0.999; mat.depthWrite = op >= 0.999; mat.needsUpdate = true;
+    });
     this.sites.forEach((s, i) => {
       const grp = this.siteGroup[i];
       s.visible = o.sites && (grp >= 0 && grp < 6 ? o.groups[grp] || grp <= 1 : true);
@@ -393,6 +414,11 @@ export class MjScene {
       if (!g || !g.visible) continue;
       if (g.userData.isPlane) continue;
       box.expandByObject(g);
+    }
+    for (const sk of this.skins?.meshes ?? []) {
+      if (!sk.visible) continue;
+      sk.geometry.computeBoundingBox();
+      if (sk.geometry.boundingBox) box.union(sk.geometry.boundingBox);
     }
     if (box.isEmpty()) {
       const c = this.model.stat.center;
@@ -438,6 +464,7 @@ export class MjScene {
         a.setColor(t === 2 ? 0x4f8cff : 0x33d17a);
       }
     }
+    this.skins?.update(d);
     if (this.tracks.length) {
       const xp = d.xpos, xm = d.xmat;
       for (const tv of this.tracks) tv.update(d, (o, b) => setPose(o, xp, b * 3, xm, b * 9));
@@ -525,5 +552,6 @@ export class MjScene {
     this.vp.root.remove(this.group);
     disposeObject(this.group);
     for (const t of this.textures) t.dispose();
+    this.skins?.dispose();
   }
 }
