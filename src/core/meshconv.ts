@@ -1,6 +1,7 @@
 // Mesh conversion utilities: three.js geometry <-> binary STL, loaders for many formats.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { MeshoptSimplifier } from 'meshoptimizer';
 
 /** Encode a non-indexed or indexed BufferGeometry as binary STL. */
 export function geometryToSTL(geo: THREE.BufferGeometry): Uint8Array {
@@ -39,12 +40,65 @@ export function flattenObject(obj: THREE.Object3D): THREE.BufferGeometry | null 
   return geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
 }
 
-export interface LoadedPart { name: string; geometry: THREE.BufferGeometry; color?: [number, number, number]; path: string[] }
+export interface LoadedPart { name: string; geometry: THREE.BufferGeometry; color?: [number, number, number]; path: string[]; simplified?: [number, number] }
+
+/** MuJoCo STL 디코더는 면 200,000개를 넘는 파일을 거부합니다. 여유를 두고 이보다 많으면 자동 단순화합니다. */
+export const STL_FACE_LIMIT = 200000;
+export const MAX_FACES = 100000;
+
+export function triCount(g: THREE.BufferGeometry) {
+  return Math.floor((g.index ? g.index.count : g.getAttribute('position').count) / 3);
+}
+
+/**
+ * 삼각형이 maxTris보다 많으면 meshoptimizer(quadric 오차 기반)로 단순화합니다.
+ * 위상 때문에 목표에 못 미치면 sloppy(격자 병합) 방식으로 한 번 더 줄입니다.
+ */
+export async function simplifyGeometry(geo: THREE.BufferGeometry, maxTris = MAX_FACES): Promise<{ geometry: THREE.BufferGeometry; from: number; to: number }> {
+  const from = triCount(geo);
+  if (from <= maxTris) return { geometry: geo, from, to: from };
+  await MeshoptSimplifier.ready;
+  let g = geo.clone();
+  for (const k of Object.keys(g.attributes)) if (k !== 'position') g.deleteAttribute(k);
+  g = mergeVertices(g, 1e-7);
+  const pos = new Float32Array((g.getAttribute('position') as THREE.BufferAttribute).array);
+  const idx = new Uint32Array(g.index!.array);
+  const target = maxTris * 3;
+  let [out] = MeshoptSimplifier.simplify(idx, pos, 3, target, 1.0, ['Prune']);
+  if (out.length > target) [out] = MeshoptSimplifier.simplifySloppy(idx, pos, 3, null, target, 1.0);
+  const res = new THREE.BufferGeometry();
+  res.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  res.setIndex(new THREE.BufferAttribute(out, 1));
+  const compact = res.toNonIndexed();
+  return { geometry: compact, from, to: Math.floor(out.length / 3) };
+}
+
+/** MuJoCo가 그대로 읽을 수 있는 이진 STL인지(ASCII 아님, 면 수 제한 이내) 확인 */
+export function stlNeedsConversion(data: Uint8Array): boolean {
+  if (data.byteLength < 84) return true;
+  const n = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(80, true);
+  const isBinary = 84 + n * 50 === data.byteLength;
+  return !isBinary || n < 1 || n > STL_FACE_LIMIT;
+}
 
 const dec = new TextDecoder();
 
-/** Load a mesh/CAD file to a list of parts (geometries in file units). */
-export async function loadMeshFile(name: string, data: Uint8Array, onStatus?: (s: string) => void): Promise<LoadedPart[]> {
+/** Load a mesh/CAD file to a list of parts (geometries in file units). 면이 너무 많은 파트는 자동 단순화합니다. */
+export async function loadMeshFile(name: string, data: Uint8Array, onStatus?: (s: string) => void, maxTris = MAX_FACES): Promise<LoadedPart[]> {
+  const parts = await loadMeshFileRaw(name, data, onStatus);
+  for (const p of parts) {
+    const n = triCount(p.geometry);
+    if (n <= maxTris) continue;
+    onStatus?.(`${p.name}: 면 ${n.toLocaleString()}개 → ${maxTris.toLocaleString()}개 이하로 단순화 중…`);
+    await new Promise((r) => setTimeout(r, 0));
+    const r = await simplifyGeometry(p.geometry, maxTris);
+    p.geometry = r.geometry;
+    p.simplified = [r.from, r.to];
+  }
+  return parts;
+}
+
+async function loadMeshFileRaw(name: string, data: Uint8Array, onStatus?: (s: string) => void): Promise<LoadedPart[]> {
   const ext = name.split('.').pop()!.toLowerCase();
   const base = name.split('/').pop()!.replace(/\.[^.]+$/, '');
   const ab = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;

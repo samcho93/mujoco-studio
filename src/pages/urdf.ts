@@ -6,7 +6,7 @@ import { compileXML, saveLastXML, modelStats, mj } from '../core/mujoco';
 import { workspace, findMainCandidates } from '../core/workspace';
 import { readDataTransfer, pickFiles, FileMap, download, zipFiles, safeName, formatBytes } from '../core/files';
 import { takePendingUrdf, go } from '../core/actions';
-import { convertToSTL } from '../core/meshconv';
+import { convertToSTL, stlNeedsConversion, MAX_FACES } from '../core/meshconv';
 import { userLibrary } from '../core/library';
 
 interface Opts {
@@ -143,7 +143,7 @@ export const urdfPage: Page = {
         if (!path) { log('warn', `메시를 찾지 못함: ${ref}`); missing++; continue; }
         let data = files.get(path)!;
         let fname = path.split('/').pop()!;
-        if (CONVERTIBLE.test(fname)) {
+        if (CONVERTIBLE.test(fname) || (/\.stl$/i.test(fname) && stlNeedsConversion(data))) {
           try { data = await convertToSTL(fname, data); fname = fname.replace(/\.\w+$/, '.stl'); converted++; }
           catch (e: any) { log('err', `${fname} 변환 실패: ${e.message}`); missing++; continue; }
         } else if (!MJ_MESH.test(fname)) { log('warn', `지원하지 않는 메시 형식: ${fname}`); missing++; continue; }
@@ -155,7 +155,7 @@ export const urdfPage: Page = {
         vfsFiles.set(unique, data);
         outMeshes.set('meshes/' + unique, data);
       }
-      if (converted) log('ok', `DAE/PLY/GLB 등 ${converted}개 메시를 STL로 자동 변환했습니다`);
+      if (converted) log('ok', `${converted}개 메시를 MuJoCo용 이진 STL로 자동 변환했습니다 (DAE/PLY/GLB, ASCII STL, 면 ${MAX_FACES.toLocaleString()}개 초과 메시는 단순화)`);
       if (missing) {
         log('warn', `${missing}개 메시를 사용할 수 없어 해당 geom을 제거했습니다`);
         for (const m of Array.from(doc.querySelectorAll('mesh'))) if (!vfsFiles.has(m.getAttribute('filename') || '')) m.closest('visual, collision')?.remove();

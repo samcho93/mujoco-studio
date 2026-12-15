@@ -105,6 +105,8 @@ export const cadPage: Page = {
         try {
           const ps = await loadMeshFile(name, data, (s) => (status.textContent = s));
           for (const p of ps) raw.push({ name: p.name, file: name, geo: p.geometry, color: p.color });
+          const simp = ps.filter((p) => p.simplified);
+          if (simp.length) toast(`${name}: 면이 많은 파트 ${simp.length}개를 자동 단순화했습니다 (${simp.map((p) => `${p.simplified![0].toLocaleString()}→${p.simplified![1].toLocaleString()}`).join(', ')}). MuJoCo STL은 면 200,000개까지만 읽을 수 있습니다`, 'warn', 9000);
           toast(`${name}: 파트 ${ps.length}개`, 'ok');
         } catch (e: any) { toast(`${name}: ${e.message}`, 'error', 5000); }
       }
