@@ -8,6 +8,9 @@ import numpy as np
 GRASS_ASSET = """    <!-- 잔디: 초록 바탕에 밝은 잎 반점 (미터당 반복, 평면과 hfield 공통) -->
     <texture name="grass" type="2d" builtin="flat" rgb1="0.19 0.33 0.12" mark="random" random="0.5" markrgb="0.31 0.47 0.18" width="512" height="512"/>
     <material name="grass" texture="grass" texuniform="true" texrepeat="0.8 0.8" specular="0.05" shininess="0.05"/>
+    <!-- 대비가 낮은 잔디: 전체가 울퉁불퉁한 바닥에서 음영(기복)이 잘 보이게 -->
+    <texture name="grass_soft" type="2d" builtin="flat" rgb1="0.25 0.42 0.16" mark="random" random="0.3" markrgb="0.3 0.48 0.19" width="512" height="512"/>
+    <material name="grass_soft" texture="grass_soft" texuniform="true" texrepeat="0.8 0.8" specular="0" shininess="0"/>
     <!-- 울퉁불퉁한 구역: 누렇게 웃자란 풀 (어디가 요철인지 눈에 띄게) -->
     <texture name="grass_wild" type="2d" builtin="flat" rgb1="0.27 0.33 0.12" mark="random" random="0.55" markrgb="0.45 0.47 0.2" width="512" height="512"/>
     <material name="grass_wild" texture="grass_wild" texuniform="true" texrepeat="0.8 0.8" specular="0.05" shininess="0.05"/>"""
@@ -65,7 +68,7 @@ class Terrain:
         return lambda X, Y: sum(fn(X, Y) for fn in fns)
 
 
-def patch_xml(patches, res=0.1, edge=0.4, friction=None):
+def patch_xml(patches, res=0.1, edge=0.4, friction=None, material="grass_wild"):
     """patches: [(이름, 중심x, 중심y, 반폭x, 반폭y, 높이함수, 설명)]"""
     asset, geoms = [], []
     fr = f' friction="{friction}"' if friction else ""
@@ -80,17 +83,19 @@ def patch_xml(patches, res=0.1, edge=0.4, friction=None):
         el = " ".join(f"{v:.3f}".rstrip("0").rstrip(".") or "0" for v in (h / top).ravel())
         asset.append(f'    <hfield name="{name}" nrow="{nr}" ncol="{nc}" size="{f(hx)} {f(hy)} {f(top)} 0.02" elevation="{el}"/>')
         # 평탄부가 잔디 평면과 겹쳐 깜빡이지 않도록 1 mm 띄움
-        geoms.append(f'    <geom name="{name}" type="hfield" hfield="{name}" pos="{f(cx)} {f(cy)} 0.001" material="grass_wild" '
+        geoms.append(f'    <geom name="{name}" type="hfield" hfield="{name}" pos="{f(cx)} {f(cy)} 0.001" material="{material}" '
                      f'contype="1" conaffinity="1" condim="3"{fr}/>  <!-- {desc} -->')
     return "\n".join(asset), "\n".join(geoms)
 
 
 def tortoise_patches():
-    """로봇 거북이용: 걸음이 느리고 발 높이가 낮아 완만하게(2.5~6 cm), 가운데(템플릿 동작 범위)는 평탄."""
+    """로봇 거북이용: 광장 전체(12 × 12 m)가 울퉁불퉁한 잔디. 잔요철(~2.5 cm) + 완만한 기복(~7 cm).
+    시작 위치(원점) 반경 0.6 m 는 기복을 30% 로 낮춰 처음 섰을 때 발이 파묻히지 않게 한다."""
     T = Terrain(11)
-    return [
-        ("grass_rough", 1.9, 0.0, 0.8, 1.1, T.noise(0.12, 0.025), "앞: 잔요철 잔디 (~2.5 cm)"),
-        ("grass_mounds", 0.0, 2.0, 1.1, 0.8, T.mounds(5, (0.2, 0.4), 0.06), "왼쪽: 완만한 둔덕 (최고 6 cm)"),
-        ("grass_washboard", 0.0, -2.0, 1.1, 0.8, T.washboard(0.4, 0.03, 0.006), "오른쪽: 빨래판 둔턱 (3 cm, 파장 0.4 m)"),
-        ("grass_bumpy", -2.0, 0.0, 0.8, 1.1, T.add(T.noise(0.3, 0.04), T.noise(0.1, 0.012)), "뒤: 울퉁불퉁 (~5 cm)"),
-    ]
+    base = T.add(T.noise(0.8, 0.065), T.noise(0.3, 0.02), T.noise(0.1, 0.008))
+
+    def fn(X, Y):
+        r = np.hypot(X, Y)
+        k = np.clip((r - 0.6) / 0.8, 0, 1)
+        return base(X, Y) * (0.3 + 0.7 * k * k * (3 - 2 * k))
+    return [("grass_field", 0.0, 0.0, 6.0, 6.0, fn, "광장 전체 울퉁불퉁한 잔디 (~8 cm)")]

@@ -13,7 +13,7 @@ import numpy as np
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from grass_field import GRASS_ASSET, patch_xml, tortoise_patches  # noqa: E402
-_HF_ASSET, _HF_GEOMS = patch_xml(tortoise_patches(), friction="1.0 0.02 0.002")
+_HF_ASSET, _HF_GEOMS = patch_xml(tortoise_patches(), res=0.12, edge=0.8, friction="1.0 0.02 0.002", material="grass_soft")
 
 # ---------------------------------------------------------------------------
 # 치수 (단위: m, kg) — 영상 속 풀·낙엽 크기를 기준으로 한 추정값
@@ -332,8 +332,8 @@ SCENE = """<mujoco model="robot_tortoise_scene">
 """ + GRASS_ASSET + "\n" + _HF_ASSET + """
   </asset>
   <worldbody>
-    <light pos="1 -1 3" dir="-0.3 0.3 -1" directional="true" castshadow="true" diffuse="0.8 0.8 0.75"/>
-    <geom name="ground" type="plane" size="0 0 0.05" material="grass" friction="1.0 0.02 0.002"/>
+    <light pos="2 -2 2" dir="-0.7 0.55 -0.45" directional="true" castshadow="true" diffuse="0.9 0.9 0.82"/>
+    <geom name="ground" type="plane" size="0 0 0.05" material="grass_soft" friction="1.0 0.02 0.002"/>
 """ + _HF_GEOMS + """
   </worldbody>
 </mujoco>
@@ -354,8 +354,8 @@ def full_scene():
 """
     out = head.replace("  <default>", visual + "  <default>", 1) + extra_asset + rest
     out = out.replace("  <worldbody>\n", """  <worldbody>
-    <light pos="1 -1 3" dir="-0.3 0.3 -1" directional="true" castshadow="true" diffuse="0.8 0.8 0.75"/>
-    <geom name="ground" type="plane" size="0 0 0.05" material="grass" friction="1.0 0.02 0.002"/>
+    <light pos="2 -2 2" dir="-0.7 0.55 -0.45" directional="true" castshadow="true" diffuse="0.9 0.9 0.82"/>
+    <geom name="ground" type="plane" size="0 0 0.05" material="grass_soft" friction="1.0 0.02 0.002"/>
 """ + _HF_GEOMS + """
 """, 1)
     return out

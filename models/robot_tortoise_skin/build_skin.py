@@ -13,7 +13,7 @@ import numpy as np
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from grass_field import GRASS_ASSET, patch_xml, tortoise_patches  # noqa: E402
-_HF_ASSET, _HF_GEOMS = patch_xml(tortoise_patches(), friction="1.0 0.02 0.002")
+_HF_ASSET, _HF_GEOMS = patch_xml(tortoise_patches(), res=0.12, edge=0.8, friction="1.0 0.02 0.002", material="grass_soft")
 
 from rig import RIG, STAND_Z, yaw_of
 
@@ -119,8 +119,8 @@ def build():
   </asset>
 
   <worldbody>
-    <light pos="1 -1 3" dir="-0.3 0.3 -1" directional="true" castshadow="true" diffuse="0.8 0.8 0.75"/>
-    <geom name="ground" type="plane" size="0 0 0.05" material="grass" friction="1.0 0.02 0.002"/>
+    <light pos="2 -2 2" dir="-0.7 0.55 -0.45" directional="true" castshadow="true" diffuse="0.9 0.9 0.82"/>
+    <geom name="ground" type="plane" size="0 0 0.05" material="grass_soft" friction="1.0 0.02 0.002"/>
 {_HF_GEOMS}
     <body name="shell" pos="0 0 {f(Z)}">
       <freejoint name="root"/>
@@ -168,10 +168,10 @@ if __name__ == "__main__":
     import shutil
     (HERE / "scene.xml").write_text(build(), encoding="utf-8")
     # 웹 Studio 라이브러리용 사본 (public/ → 사이트에 그대로 올라감)
-    site = HERE.parents[1] / "public" / "hosted" / "tortoise-skin-v2"
+    site = HERE.parents[1] / "public" / "hosted" / "tortoise-skin-v3"
     (site / "assets").mkdir(parents=True, exist_ok=True)
     shutil.copy(HERE / "scene.xml", site / "scene.xml")
     for p in (HERE / "assets").glob("*"):
         if not p.name.startswith("_"):
             shutil.copy(p, site / "assets" / p.name)
-    print("wrote scene.xml (+ public/hosted/tortoise-skin-v2)")
+    print("wrote scene.xml (+ public/hosted/tortoise-skin-v3)")

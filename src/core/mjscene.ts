@@ -224,6 +224,31 @@ export class MjScene {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    // 지형 음영: 힐셰이드(해 쪽을 향한 경사는 밝게, 반대쪽은 어둡게) + 오목한 곳 어둡게(앰비언트 오클루전 근사).
+    // 위에서 비추는 조명만으로는 완만한 기복이 잘 안 보여서 높이 변화를 색으로도 보여 준다. 평탄부는 원래 색 그대로.
+    const dx = (2 * sx) / (ncol - 1), dy = (2 * sy) / (nrow - 1);
+    const H = (r: number, c: number) => data[adr + Math.min(nrow - 1, Math.max(0, r)) * ncol + Math.min(ncol - 1, Math.max(0, c))] * sz;
+    const R = Math.max(1, Math.round(0.5 / Math.max(1e-6, dx)));   // 오목함 판정 반경 약 50 cm
+    // 합산 테이블로 주변 평균을 빠르게
+    const S = new Float64Array((nrow + 1) * (ncol + 1));
+    for (let r = 0; r < nrow; r++)
+      for (let c = 0; c < ncol; c++)
+        S[(r + 1) * (ncol + 1) + c + 1] = H(r, c) + S[r * (ncol + 1) + c + 1] + S[(r + 1) * (ncol + 1) + c] - S[r * (ncol + 1) + c];
+    const LX = 0.83, LY = -0.55;   // 해(뷰포트 sun) 쪽 수평 방향
+    const col = new Float32Array(nrow * ncol * 3);
+    for (let r = 0; r < nrow; r++)
+      for (let c = 0; c < ncol; c++) {
+        const r0 = Math.max(0, r - R), r1 = Math.min(nrow - 1, r + R), c0 = Math.max(0, c - R), c1 = Math.min(ncol - 1, c + R);
+        const sum = S[(r1 + 1) * (ncol + 1) + c1 + 1] - S[r0 * (ncol + 1) + c1 + 1] - S[(r1 + 1) * (ncol + 1) + c0] + S[r0 * (ncol + 1) + c0];
+        const mean = sum / ((r1 - r0 + 1) * (c1 - c0 + 1));
+        const gx = (H(r, c + 1) - H(r, c - 1)) / (2 * dx), gy = (H(r + 1, c) - H(r - 1, c)) / (2 * dy);
+        const hill = -(gx * LX + gy * LY) * 2.2;            // 경사 0.1 → ±22%
+        const cav = (H(r, c) - mean) * 6;                     // 3 cm → ±18%
+        const k = Math.min(1.45, Math.max(0.55, 1 + hill + cav));
+        const i = r * ncol + c;
+        col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = k;
+      }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     return geo;
@@ -256,6 +281,7 @@ export class MjScene {
       else geo = this.primitive(type, m.geom_size, g * 3);
       if (!geo) { this.geoms.push(null); this.geomGroup.push(m.geom_group[g]); continue; }
       const mat = this.material(g);
+      if (type === GEOM.HFIELD && geo.getAttribute('color')) mat.vertexColors = true;
       const mesh = new THREE.Mesh(geo, mat);
       mesh.matrixAutoUpdate = false;
       const isPlane = type === GEOM.PLANE || type === GEOM.HFIELD;
