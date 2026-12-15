@@ -39,51 +39,80 @@ export interface CompileResult {
   ms: number;
 }
 
-/** Build a MjVFS from a workspace file map. Adds both full path and basename variants. */
-export function buildVFS(files: Map<string, Uint8Array>, mainDir = '') {
-  const m = mj();
-  const vfs = new m.MjVFS();
-  const added = new Set<string>();
-  const add = (name: string, data: Uint8Array) => {
-    if (!name || added.has(name) || name === 'model.xml') return;
-    added.add(name);
-    try { vfs.addBuffer(name, data); } catch { /* duplicate */ }
-  };
+// ---------- 컴파일용 파일 시스템 ----------
+// MjVFS.addBuffer()는 바이트를 JS→C++로 한 개씩 변환해 매우 느립니다(4.6 MB에 ~4초).
+// 대신 Emscripten 메모리 파일 시스템(MEMFS)에 파일을 쓰고(단순 메모리 복사) 경로로 컴파일합니다.
+// 같은 데이터는 다시 쓰지 않으므로 에디터의 반복 컴파일도 빠릅니다.
+const FS_ROOT = '/ws';
+const written = new Map<string, Uint8Array>(); // FS 경로 → 마지막으로 쓴 데이터
+const linked = new Map<string, string>(); // basename 대체 링크 경로 → 대상 경로
+
+function fsMkdirP(FS: any, dir: string) {
+  let cur = '';
+  for (const part of dir.split('/').filter(Boolean)) {
+    cur += '/' + part;
+    try { FS.mkdir(cur); } catch { /* exists */ }
+  }
+}
+function fsUnlink(FS: any, p: string) { try { FS.unlink(p); } catch { /* ignore */ } }
+
+/** 워크스페이스 파일을 MEMFS(/ws/...)에 반영. 바뀐 파일만 다시 쓰고, 사라진 파일은 지웁니다. */
+function syncFS(files: Map<string, Uint8Array>, mainDir: string) {
+  const FS = mj().FS;
+  const want = new Map<string, Uint8Array>();
   for (const [path, data] of files) {
     if (!MESH_EXT.test(path)) continue;
-    if (mainDir && path.startsWith(mainDir)) add(path.slice(mainDir.length), data);
-    add(path, data);
+    want.set(`${FS_ROOT}/${normalize(path)}`, data);
   }
-  // basename fallbacks
-  for (const [path, data] of files) {
-    if (!MESH_EXT.test(path)) continue;
-    const base = path.split('/').pop()!;
-    add(base, data);
+  // 이전 링크 정리
+  for (const l of linked.keys()) fsUnlink(FS, l);
+  linked.clear();
+  for (const [p] of written) if (!want.has(p)) { fsUnlink(FS, p); written.delete(p); }
+  for (const [p, data] of want) {
+    if (written.get(p) === data) continue;
+    fsMkdirP(FS, p.slice(0, p.lastIndexOf('/')));
+    fsUnlink(FS, p);
+    FS.writeFile(p, data);
+    written.set(p, data);
   }
-  return vfs;
+  // basename 대체 경로(URDF의 package:// 등 경로가 맞지 않을 때): 메인 폴더에 심볼릭 링크
+  const baseDir = `${FS_ROOT}/${normalize(mainDir)}`.replace(/\/$/, '');
+  for (const p of want.keys()) {
+    const l = `${baseDir}/${p.split('/').pop()}`;
+    if (want.has(l) || linked.has(l)) continue;
+    try { FS.symlink(p, l); linked.set(l, p); } catch { /* ignore */ }
+  }
+}
+function normalize(p: string) {
+  const out: string[] = [];
+  for (const s of p.replace(/\\/g, '/').split('/')) { if (s === '..') out.pop(); else if (s && s !== '.') out.push(s); }
+  return out.join('/');
 }
 
 /** Compile an MJCF/URDF string with the given asset files. */
 export function compileXML(xml: string, files: Map<string, Uint8Array> = new Map(), mainPath = 'model.xml'): CompileResult {
   const m = mj();
   const t0 = performance.now();
-  let vfs: any = null;
+  const main = normalize(mainPath) || 'model.xml';
+  const slash = main.lastIndexOf('/');
+  const mainDir = slash >= 0 ? main.slice(0, slash + 1) : '';
+  const ext = /\.urdf$/i.test(main) ? '.urdf' : '.xml';
+  // 메인 파일은 매번 고유 이름으로 써서 다른 파일과 겹치지 않게 합니다
+  const mainFs = `${FS_ROOT}/${mainDir}__studio_main${ext}`;
   try {
-    // from_xml_string() registers the XML text itself in the VFS (as model.xml),
-    // so the main file must not be added again.
     const all = new Map(files);
     all.delete(mainPath);
-    all.delete('model.xml');
-    const slash = mainPath.lastIndexOf('/');
-    vfs = buildVFS(all, slash >= 0 ? mainPath.slice(0, slash + 1) : '');
-    const model = m.MjModel.from_xml_string(xml, vfs);
+    syncFS(all, mainDir);
+    fsMkdirP(m.FS, mainFs.slice(0, mainFs.lastIndexOf('/')));
+    m.FS.writeFile(mainFs, xml);
+    const model = m.MjModel.from_xml_path(mainFs);
     return { model, error: null, warnings: [], ms: performance.now() - t0 };
   } catch (e: any) {
     let msg = e?.message ?? String(e);
-    msg = msg.replace(/^MuJoCo Error:\s*/, '').trim();
+    msg = msg.replace(/^MuJoCo Error:\s*/, '').replace(/^Loading error:\s*(Error:\s*)?/, '').replace(/__studio_main\.(xml|urdf)/g, main.split('/').pop()!).trim();
     return { model: null, error: msg, warnings: [], ms: performance.now() - t0 };
   } finally {
-    try { vfs?.delete(); } catch { /* ignore */ }
+    fsUnlink(m.FS, mainFs);
   }
 }
 

@@ -91,8 +91,100 @@ function normPath(p: string) {
   return parts.join('/');
 }
 
+// ---------- 원격 파일 받기: 정체 감지 타임아웃 + 재시도 + 미러 + 캐시 ----------
+const CACHE_NAME = 'mjstudio-remote-v1';
+const STALL_MS = 12000; // 이 시간 동안 1바이트도 안 오면 끊고 다시 시도
+
+/** raw.githubusercontent.com → jsDelivr 미러 주소 (재시도용) */
+function mirrorOf(url: string): string | null {
+  const m = /^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/.exec(url);
+  return m ? `https://cdn.jsdelivr.net/gh/${m[1]}/${m[2]}@${m[3]}/${m[4]}` : null;
+}
+
+async function openCache(): Promise<Cache | null> {
+  try { return typeof caches !== 'undefined' ? await caches.open(CACHE_NAME) : null; } catch { return null; }
+}
+
+class HttpError extends Error { constructor(public status: number, url: string) { super(`HTTP ${status}`); this.name = 'HttpError'; void url; } }
+
+/** 한 번 시도: 응답 본문을 스트림으로 읽으며 STALL_MS 동안 진척이 없으면 중단 */
+async function fetchOnce(url: string, outer?: AbortSignal, onBytes?: (n: number) => void): Promise<Uint8Array> {
+  const ac = new AbortController();
+  const onOuter = () => ac.abort();
+  outer?.addEventListener('abort', onOuter);
+  let timer = 0;
+  const arm = () => { clearTimeout(timer); timer = window.setTimeout(() => ac.abort(), STALL_MS); };
+  try {
+    arm();
+    const r = await fetch(url, { signal: ac.signal });
+    if (!r.ok) throw new HttpError(r.status, url);
+    if (!r.body) { const b = new Uint8Array(await r.arrayBuffer()); onBytes?.(b.length); return b; }
+    const reader = r.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let len = 0;
+    for (;;) {
+      arm();
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value); len += value.length; onBytes?.(value.length);
+    }
+    const out = new Uint8Array(len);
+    let o = 0;
+    for (const c of chunks) { out.set(c, o); o += c.length; }
+    return out;
+  } catch (e: any) {
+    if (outer?.aborted) throw new DOMException('취소됨', 'AbortError');
+    if (e?.name === 'AbortError') throw new Error('응답 없음(시간 초과)');
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', onOuter);
+  }
+}
+
+export interface RemoteOpts { signal?: AbortSignal; onBytes?: (n: number) => void; onRetry?: (url: string, attempt: number, err: string) => void }
+
+/** 캐시 → 원본 → (실패 시) 원본 재시도 / 미러 순서로 받아옵니다. 404는 바로 실패. */
+export async function fetchRemote(url: string, opts: RemoteOpts = {}): Promise<Uint8Array> {
+  const cache = await openCache();
+  if (cache) {
+    try {
+      const hit = await cache.match(url);
+      if (hit) { const b = new Uint8Array(await hit.arrayBuffer()); opts.onBytes?.(b.length); return b; }
+    } catch { /* ignore */ }
+  }
+  const mirror = mirrorOf(url);
+  const plan = [url, mirror ?? url, url, mirror ?? url];
+  let last: any;
+  for (let i = 0; i < plan.length; i++) {
+    if (opts.signal?.aborted) throw new DOMException('취소됨', 'AbortError');
+    if (i > 0) await new Promise((r) => setTimeout(r, 400 * i));
+    try {
+      const data = await fetchOnce(plan[i], opts.signal, opts.onBytes);
+      if (cache) cache.put(url, new Response(data as BlobPart)).catch(() => {});
+      return data;
+    } catch (e: any) {
+      if (e?.name === 'AbortError') throw e;
+      last = e;
+      // 원본이 404면 파일이 정말 없는 것 — 미러는 한 번만 확인
+      if (e instanceof HttpError && e.status === 404 && plan[i] !== url) throw e;
+      opts.onRetry?.(url, i + 1, e?.message ?? String(e));
+    }
+  }
+  throw last;
+}
+
+/** 받아 둔 원격 파일 캐시 크기/삭제 (도구 → 저장소 관리용) */
+export async function remoteCacheInfo(): Promise<{ count: number }> {
+  const c = await openCache();
+  return { count: c ? (await c.keys()).length : 0 };
+}
+export async function clearRemoteCache() { try { await caches.delete(CACHE_NAME); } catch { /* ignore */ } }
+
+export interface FetchProgress { msg: string; done: number; total: number; bytes: number; retries: number }
+
 /** Fetch an MJCF from a base URL, following <include> and asset files (meshdir/texturedir/assetdir). */
-export async function fetchModelTree(baseUrl: string, mainRel: string, onProgress?: (msg: string, done: number, total: number) => void): Promise<{ main: string; files: Map<string, Uint8Array> }> {
+export async function fetchModelTree(baseUrl: string, mainRel: string, onProgress?: (p: FetchProgress) => void, signal?: AbortSignal): Promise<{ main: string; files: Map<string, Uint8Array> }> {
   const files = new Map<string, Uint8Array>();
   const rootDir = dirOf(mainRel);
   const queueXml: string[] = [mainRel];
@@ -100,17 +192,22 @@ export async function fetchModelTree(baseUrl: string, mainRel: string, onProgres
   const seen = new Set<string>();
   const dec = new TextDecoder();
   let meshdir = '', texdir = '';
-  const get = async (rel: string) => {
-    const r = await fetch(baseUrl + rel);
-    if (!r.ok) throw new Error(`${r.status} ${rel}`);
-    return new Uint8Array(await r.arrayBuffer());
+  let bytes = 0, retries = 0, done = 0, total = 1;
+  let msg = '';
+  const report = () => onProgress?.({ msg, done, total, bytes, retries });
+  const opts: RemoteOpts = {
+    signal,
+    onBytes: (n) => { bytes += n; report(); },
+    onRetry: (u, a, err) => { retries++; console.warn(`retry ${a}`, u, err); report(); },
   };
+  const get = (rel: string) => fetchRemote(baseUrl + rel, opts);
   while (queueXml.length) {
     const rel = queueXml.shift()!;
     if (seen.has(rel)) continue;
     seen.add(rel);
-    onProgress?.(`XML: ${rel}`, seen.size, seen.size + queueXml.length);
+    msg = `XML: ${rel}`; total = seen.size + queueXml.length; report();
     const data = await get(rel);
+    done++;
     files.set(rel.slice(rootDir.length), data);
     const doc = new DOMParser().parseFromString(dec.decode(data), 'application/xml');
     const comp = doc.querySelector('compiler');
@@ -135,15 +232,24 @@ export async function fetchModelTree(baseUrl: string, mainRel: string, onProgres
     }
   }
   const list = [...assetPaths];
-  let done = 0;
+  total = done + list.length;
+  const failed: string[] = [];
   const worker = async () => {
     while (list.length) {
+      if (signal?.aborted) return;
       const p = list.shift()!;
-      try { files.set(p.slice(rootDir.length), await get(p)); } catch (e) { console.warn('asset fetch failed', p, e); }
-      done++;
-      onProgress?.(`에셋: ${p.split('/').pop()}`, done, assetPaths.size);
+      msg = `에셋: ${p.split('/').pop()}`; report();
+      try { files.set(p.slice(rootDir.length), await get(p)); } catch (e: any) {
+        if (e?.name === 'AbortError') return;
+        failed.push(`${p.split('/').pop()} (${e?.message ?? e})`);
+      }
+      done++; report();
     }
   };
-  await Promise.all(Array.from({ length: 6 }, worker));
+  await Promise.all(Array.from({ length: 8 }, worker));
+  if (signal?.aborted) throw new DOMException('취소됨', 'AbortError');
+  if (failed.length) {
+    throw new Error(`파일 ${failed.length}개를 받지 못했습니다: ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ' …' : ''}. 다시 시도하면 이미 받은 파일은 캐시에서 바로 불러옵니다`);
+  }
   return { main: mainRel.slice(rootDir.length), files };
 }

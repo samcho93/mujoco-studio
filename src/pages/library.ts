@@ -230,19 +230,34 @@ export const libraryPage: Page = {
     async function fetchOnline(base: string, path: string, name: string, page: string, status: HTMLElement) {
       const prog = h('div', { class: 'progress' }, h('div', { class: 'bar' }));
       const label = h('div', { class: 'small' }, '준비 중…');
-      const dlg = modal({ title: `${name} 가져오는 중`, body: h('div', null, label, prog), actions: [] });
+      const stat = h('div', { class: 'small muted' }, '');
+      const ac = new AbortController();
+      const dlg = modal({
+        title: `${name} 가져오는 중`,
+        body: h('div', null, label, prog, stat,
+          h('p', { class: 'small muted' }, '응답이 12초 이상 멈춘 파일은 자동으로 다시 받고, 계속 실패하면 미러(jsDelivr)에서 받습니다. 한 번 받은 파일은 브라우저에 캐시되어 다음부터는 바로 열립니다.')),
+        actions: [{ label: '취소', onClick: () => { ac.abort(); } }],
+      });
+      const t0 = performance.now();
       try {
-        const res = await fetchModelTree(base, path, (msg, done, total) => {
-          label.textContent = `${msg} (${done}/${total})`;
-          (prog.firstChild as HTMLElement).style.width = `${Math.round((done / Math.max(1, total)) * 100)}%`;
-        });
+        const res = await fetchModelTree(base, path, (p) => {
+          if (!dlg.box.isConnected && !ac.signal.aborted) ac.abort(); // ✕/바깥 클릭으로 닫아도 취소
+          label.textContent = `${p.msg} (${p.done}/${p.total})`;
+          (prog.firstChild as HTMLElement).style.width = `${Math.round((p.done / Math.max(1, p.total)) * 100)}%`;
+          const sec = (performance.now() - t0) / 1000;
+          stat.textContent = `${formatBytes(p.bytes)} · ${sec.toFixed(0)}초${p.retries ? ` · 재시도 ${p.retries}회` : ''}`;
+        }, ac.signal);
+        if (ac.signal.aborted || !dlg.box.isConnected) { toast('가져오기를 취소했습니다', 'warn'); return; }
+        label.textContent = '모델 불러오는 중…';
+        await new Promise((r) => setTimeout(r, 30)); // 화면 갱신 후 컴파일
         dlg.close();
         workspace.load({ name, main: res.main, files: res.files, source: base + path });
-        toast(`${name}: 파일 ${res.files.size}개를 가져왔습니다`, 'ok');
+        toast(`${name}: 파일 ${res.files.size}개를 가져왔습니다 (${((performance.now() - t0) / 1000).toFixed(1)}초)`, 'ok');
         go(page);
       } catch (e: any) {
         dlg.close();
-        toast('가져오기 실패: ' + e.message + ' (네트워크 연결을 확인하세요)', 'error', 6000);
+        if (e?.name === 'AbortError') { toast('가져오기를 취소했습니다', 'warn'); status.textContent = '취소됨'; return; }
+        toast('가져오기 실패: ' + e.message, 'error', 8000);
         status.textContent = '실패: ' + e.message;
       }
     }
