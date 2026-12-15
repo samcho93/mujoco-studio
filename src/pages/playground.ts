@@ -10,6 +10,70 @@ import { download } from '../core/files';
 import { setThumbProvider } from '../core/actions';
 import { thumb } from './viewer';
 
+const TORTOISE_CORE = `// ===== 로봇 거북이 공통 걸음 엔진 (두 거북이 모델 모두: 액추에이터 15개, 같은 순서) =====
+// 액추에이터: 앞왼(yaw,pitch,elbow) 앞오른(…) 뒤왼(yaw,pitch,knee) 뒤오른(…) 목(yaw,pitch,extend)
+const IDX = { front_l: 0, front_r: 3, hind_l: 6, hind_r: 9 };
+const LATERAL = { hind_l: 0.0, front_l: 0.25, hind_r: 0.5, front_r: 0.75 }; // 한 번에 한 다리 (느리고 안정)
+const TROT = { front_l: 0.0, hind_r: 0.0, front_r: 0.5, hind_l: 0.5 };       // 대각선 두 다리씩 (빠름)
+
+// 걸음 정의: stride = 다리별 보폭 배율(+ 앞으로, - 뒤로, 0 제자리), period 주기(s), swing 공중 비율
+function gait(stride, opt = {}) {
+  if (typeof stride === 'number') stride = { front_l: stride, front_r: stride, hind_l: stride, hind_r: stride };
+  return { stride, period: opt.period ?? 4.0, swing: opt.swing ?? 0.25, offset: opt.offset ?? LATERAL, lift: opt.lift ?? 1.0 };
+}
+const WALK = gait(1), BACK = gait(-1);
+const TROT_FWD = gait(1, { period: 2.0, swing: 0.45, offset: TROT });
+const TURN_LEFT = gait({ front_l: -1, hind_l: -1, front_r: 1, hind_r: 1 }, { period: 2.0, swing: 0.45, offset: TROT });
+const TURN_RIGHT = gait({ front_l: 1, hind_l: 1, front_r: -1, hind_r: -1 }, { period: 2.0, swing: 0.45, offset: TROT });
+
+function phase(u, swing) {          // [앞뒤 -1..1, 들기 0..1]
+  u = ((u % 1) + 1) % 1;
+  if (u < swing) { const s = u / swing; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; }
+  return [1 - 2 * (u - swing) / (1 - swing), 0];
+}
+// 네 다리 제어값 쓰기. amp(0..1)로 걸음 전체 크기를 키우고 줄임
+function legs(ctrl, t, g, amp) {
+  for (const leg in IDX) {
+    const i = IDX[leg], side = leg.endsWith('_l') ? 1 : -1;
+    const [fwd, lift] = phase(t / g.period + g.offset[leg], g.swing);
+    const k = g.stride[leg] * amp, L = g.lift * amp;
+    if (leg.startsWith('front')) {
+      ctrl[i] = -side * 0.30 * fwd * k;          // 어깨 yaw: 발 앞뒤
+      ctrl[i + 1] = -0.40 * lift * L;            // 어깨 pitch: 위팔 들기
+      ctrl[i + 2] = 0.40 * lift * L;             // 팔꿈치: 아래팔 수직 유지
+    } else {
+      ctrl[i] = -side * 0.15 * fwd * k;          // 고관절 yaw (보조)
+      ctrl[i + 1] = -0.40 * lift * L;            // 고관절 pitch: 넓적다리 들기
+      ctrl[i + 2] = 0.35 * fwd * k + 0.40 * lift * L; // 무릎: 기둥 앞뒤 + 수직 유지
+    }
+  }
+}
+// 목: yaw 진폭·주기, 끄덕임, 넣고 빼기(-0.07 = 쏙 들어감 .. 0.02)
+function neck(ctrl, t, look = 0.25, lookT = 9, extend = 0, pitch = 0) {
+  ctrl[12] = look * Math.sin(2 * Math.PI * t / lookT);
+  ctrl[13] = pitch + 0.10 * Math.sin(2 * Math.PI * t / 4);
+  ctrl[14] = extend;
+}
+// 움츠리기 k(0..1): 네 다리를 모두 들어 배를 바닥에 내리고 목을 집어넣음
+function crouch(ctrl, k) {
+  for (const leg in IDX) { const i = IDX[leg]; ctrl[i] = 0; ctrl[i + 1] = -0.55 * k; ctrl[i + 2] = 0.55 * k; }
+  ctrl[12] = 0; ctrl[13] = 0.35 * k; ctrl[14] = -0.07 * k;
+}
+const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+
+// 동작 순서표 실행: [{dur, gait} | {dur, look, lookT} | {dur, crouch: 1}], 구간 경계에서 1초씩 부드럽게 멈춤
+function runPlan(ctrl, t, plan, loop = true) {
+  const total = plan.reduce((a, p) => a + p.dur, 0);
+  let tt = loop ? t % total : Math.min(t, total - 1e-6), p = plan[0];
+  for (p of plan) { if (tt < p.dur) break; tt -= p.dur; }
+  if (p.crouch) { crouch(ctrl, p.crouch * smooth(Math.min(tt / 1.5, (p.dur - tt) / 1.5))); return p; }
+  legs(ctrl, tt, p.gait ?? WALK, p.gait ? smooth(Math.min(tt, p.dur - tt)) : 0);
+  neck(ctrl, tt, p.look ?? 0.25, p.lookT ?? 9);
+  return p;
+}
+// ===== 엔진 끝 =====
+`;
+
 const SCRIPT_TEMPLATES: Record<string, { label: string; code: string }> = {
   sine: {
     label: '사인파 입력',
@@ -83,6 +147,94 @@ function control(model, data, t) {
   data.ctrl[12] = 0.25 * Math.sin(2 * Math.PI * t / 9);      // 고개 두리번
   data.ctrl[13] = 0.10 * Math.sin(2 * Math.PI * t / PERIOD); // 끄덕임
   data.ctrl[14] = 0;                                         // 목 넣고 빼기 (-0.07..0.02)
+}`,
+  },
+  tortoise_back: {
+    label: '로봇 거북이: 뒤로 걷기',
+    code: TORTOISE_CORE + `
+// 보폭 배율을 음수로 주면 같은 걸음 순서로 뒷걸음질합니다. (20초에 약 0.5 m)
+function control(model, data, t) {
+  if (model.nu !== 15) return;
+  legs(data.ctrl, t, BACK, Math.min(1, t / 1.5));
+  neck(data.ctrl, t, 0.15, 6, -0.03);   // 조심스럽게 목을 조금 넣고 뒤로
+}`,
+  },
+  tortoise_turn: {
+    label: '로봇 거북이: 제자리 회전',
+    code: TORTOISE_CORE + `
+// 왼쪽 다리는 뒤로, 오른쪽 다리는 앞으로 밀어 그 자리에서 돕니다 (대각 걸음, 약 8~9°/s).
+// 다리 관절 구조상 완전한 제자리는 아니고, 몸이 반지름 약 0.3 m의 작은 원을 그리며 돕니다.
+// DIR = 1 이면 왼쪽(반시계), -1 이면 오른쪽(시계) 회전
+const DIR = 1;
+function control(model, data, t) {
+  if (model.nu !== 15) return;
+  legs(data.ctrl, t, DIR > 0 ? TURN_LEFT : TURN_RIGHT, Math.min(1, t / 1.5));
+  neck(data.ctrl, t, 0, 9, 0, 0);
+  data.ctrl[12] = 0.35 * DIR;           // 도는 쪽으로 고개를 돌림
+}`,
+  },
+  tortoise_curve: {
+    label: '로봇 거북이: 원 그리며 걷기',
+    code: TORTOISE_CORE + `
+// 안쪽 다리 보폭을 줄이면 그쪽으로 휘어 걷습니다. INNER = 안쪽 보폭 배율 (1 = 직진, 0 = 급회전)
+const INNER = 0.3, LEFT = true;
+const CURVE = gait(LEFT ? { front_l: INNER, hind_l: INNER, front_r: 1, hind_r: 1 }
+                        : { front_l: 1, hind_l: 1, front_r: INNER, hind_r: INNER },
+                   { period: 2.0, swing: 0.45, offset: TROT });
+function control(model, data, t) {
+  if (model.nu !== 15) return;
+  legs(data.ctrl, t, CURVE, Math.min(1, t / 1.5));
+  neck(data.ctrl, t, 0.1, 5);
+  data.ctrl[12] += LEFT ? 0.25 : -0.25;  // 가는 방향을 바라봄
+}`,
+  },
+  tortoise_trot: {
+    label: '로봇 거북이: 빠른 걸음 (대각)',
+    code: TORTOISE_CORE + `
+// 대각선 두 다리(앞왼+뒤오른, 앞오른+뒤왼)를 함께 움직이는 트롯. 측면순서 걸음보다 약 3~4배 빠릅니다.
+// PERIOD 를 줄이면 더 빨라지지만 1.4초 이하에서는 불안정해질 수 있습니다.
+const PERIOD = 2.0;
+const FAST = gait(1, { period: PERIOD, swing: 0.45, offset: TROT });
+function control(model, data, t) {
+  if (model.nu !== 15) return;
+  legs(data.ctrl, t, FAST, Math.min(1, t / 1.5));
+  neck(data.ctrl, t, 0.05, 6, 0.02, -0.1);  // 목을 쭉 빼고 앞을 봄
+}`,
+  },
+  tortoise_hide: {
+    label: '로봇 거북이: 숨었다가 다시 걷기',
+    code: TORTOISE_CORE + `
+// 걷다가 멈춰 다리와 목을 움츠려 배를 바닥에 붙이고(위험 감지!) 잠시 뒤 다시 일어나 걷습니다.
+const PLAN = [
+  { dur: 8, gait: WALK },          // 걷기
+  { dur: 3, look: 0.6, lookT: 3 }, // 멈춰서 두리번
+  { dur: 7, crouch: 1 },           // 등껍질 속으로 숨기 (목 쏙, 배 바닥)
+  { dur: 3, look: 0.4, lookT: 3 }, // 조심스럽게 살피기
+];
+function control(model, data, t) {
+  if (model.nu !== 15) return;
+  runPlan(data.ctrl, t, PLAN);
+}`,
+  },
+  tortoise_patrol: {
+    label: '로봇 거북이: 순찰 미션',
+    code: TORTOISE_CORE + `
+// 동작 순서표(PLAN)를 바꿔 나만의 미션을 만들어 보세요. 순서대로 실행하고 끝나면 반복합니다.
+// gait: WALK, BACK, TROT_FWD, TURN_LEFT, TURN_RIGHT 또는 gait({...}, {...}) 로 직접 정의
+const PLAN = [
+  { dur: 12, gait: WALK },         // 천천히 직진
+  { dur: 10, gait: TURN_LEFT },    // 왼쪽으로 약 90° 회전
+  { dur: 8, gait: TROT_FWD },      // 빠르게 직진
+  { dur: 6, look: 0.6, lookT: 4 }, // 멈춰서 두리번
+  { dur: 10, gait: TURN_RIGHT },   // 오른쪽으로 회전
+  { dur: 6, crouch: 1 },           // 잠깐 쉬기
+];
+let shown = '';
+function control(model, data, t) {
+  if (model.nu !== 15) return;
+  const p = runPlan(data.ctrl, t, PLAN);
+  const name = p.crouch ? '쉬기' : p.gait ? Object.entries({ WALK, BACK, TROT_FWD, TURN_LEFT, TURN_RIGHT }).find(([, g]) => g === p.gait)?.[0] ?? '걸음' : '두리번';
+  if (name !== shown) { shown = name; console.log('순찰: ' + name + ' (t=' + t.toFixed(1) + 's)'); }
 }`,
   },
   pd: {
