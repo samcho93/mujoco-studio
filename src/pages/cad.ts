@@ -328,6 +328,23 @@ export const cadPage: Page = {
     }
 
     // ---------- MJCF generation ----------
+    /** MuJoCo 메시로 쓸 수 없는 형상: 서로 다른 꼭짓점 4개 미만이거나 면적이 0 */
+    function isDegenerate(g: THREE.BufferGeometry): boolean {
+      const pos = g.getAttribute('position') as THREE.BufferAttribute;
+      const keys = new Set<string>();
+      const q = (v: number) => Math.round(v * 1e7); // 0.1µm 단위로 병합
+      for (let i = 0; i < pos.count && keys.size < 4; i++) keys.add(`${q(pos.getX(i))},${q(pos.getY(i))},${q(pos.getZ(i))}`);
+      if (keys.size < 4) return true;
+      const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+      let area = 0;
+      for (let t = 0; t + 2 < pos.count; t += 3) {
+        a.fromBufferAttribute(pos, t); b.fromBufferAttribute(pos, t + 1); c.fromBufferAttribute(pos, t + 2);
+        area += b.sub(a).cross(c.sub(a)).length() / 2;
+        if (area > 1e-12) return false;
+      }
+      return true;
+    }
+
     /** 평평한(두께≈0) 형상인지: 공분산의 최소 고유값으로 최적 평면에서의 두께를 구해 비교 */
     function isFlat(g: THREE.BufferGeometry): boolean {
       const pos = g.getAttribute('position') as THREE.BufferAttribute;
@@ -361,34 +378,42 @@ export const cadPage: Page = {
       if (!parts.length) { toast('먼저 CAD 파일을 불러오세요', 'warn'); return; }
       // 평평한 파트는 미리 감지하고, MuJoCo가 볼록 껍질/부피 계산을 거부한 메시는 이름을 모아 다시 생성합니다
       const forced = new Set<string>();
-      for (let attempt = 0; attempt < 60; attempt++) {
-        const res = buildMJCF(forced);
+      const dropped = new Set<string>();
+      for (let attempt = 0; attempt < 80; attempt++) {
+        const res = buildMJCF(forced, dropped);
         const r = compileXML(res.out, res.files, 'model.xml');
         if (!r.error) {
           try { r.model.delete(); } catch { /* ignore */ }
           finish(target, res);
           return;
         }
-        const m = /mesh '([^']+)' has coplanar vertices/.exec(r.error) ?? /mesh volume is too small: ?([^\s.]+)/.exec(r.error) ?? /mesh '([^']+)'.*(?:convex hull|qhull|too few)/i.exec(r.error);
-        if (m && res.meshNames.has(m[1]) && !forced.has(m[1])) { forced.add(m[1]); continue; }
+        // 1) 평면·부피 문제 → 시각 전용(shell)으로, 그래도 실패하면 제외
+        const m = /mesh '([^']+)' has coplanar vertices/.exec(r.error) ?? /mesh volume is too small: ?([^\s.]+)/.exec(r.error) ?? /mesh '([^']+)'.*(?:convex hull|qhull)/i.exec(r.error);
+        if (m && res.meshNames.has(m[1]) && !dropped.has(m[1])) { (forced.has(m[1]) ? dropped : forced).add(m[1]); continue; }
+        // 2) 그 밖의 메시 오류(꼭짓점 4개 미만 등): 오류가 가리키는 메시를 제외하고 다시 생성
+        const el = /Element name '([^']+)'/.exec(r.error);
+        if (el && res.meshNames.has(el[1]) && !dropped.has(el[1])) { dropped.add(el[1]); continue; }
         toast('생성된 MJCF 컴파일 실패: ' + r.error, 'error', 8000); console.error(r.error, res.out);
         return;
       }
       toast('생성된 MJCF 컴파일 실패: 문제 메시가 너무 많습니다', 'error', 8000);
     }
 
-    function finish(target: 'playground' | 'editor' | 'zip', res: { out: string; files: FileMap; flat: string[]; meshNames: Set<string> }) {
+    function finish(target: 'playground' | 'editor' | 'zip', res: { out: string; files: FileMap; flat: string[]; meshNames: Set<string>; skipped: string[]; emitted: number }) {
       const { files } = res;
+      if (res.skipped.length) toast(`너무 작거나 퇴화된 파트 ${res.skipped.length}개(꼭짓점 4개 미만·면적 0 등)는 MuJoCo 메시로 만들 수 없어 제외했습니다: ${res.skipped.slice(0, 4).join(', ')}${res.skipped.length > 4 ? ' …' : ''}`, 'warn', 9000);
       if (res.flat.length) toast(`평평한(두께 0) 파트 ${res.flat.length}개는 볼록 껍질을 만들 수 없어 시각 전용 메시로 두고, 충돌은 얇은 박스로 대신했습니다: ${res.flat.slice(0, 4).join(', ')}${res.flat.length > 4 ? ' …' : ''}`, 'warn', 9000);
       if (target === 'zip') { download(`${gopts.name}.zip`, zipFiles(files, gopts.name), 'application/zip'); return; }
       workspace.load({ name: gopts.name, main: 'model.xml', files, source: 'cad' });
-      toast(`MJCF 생성 완료 — 링크 ${links.length}개, 메시 ${res.meshNames.size}개`, 'ok');
+      toast(`MJCF 생성 완료 — 링크 ${links.length}개, 메시 ${res.emitted}개`, 'ok');
       go(target);
     }
 
-    function buildMJCF(forced: Set<string>) {
+    function buildMJCF(forced: Set<string>, dropped: Set<string>) {
       const files: FileMap = new Map();
       const flatNames: string[] = [];
+      const skipped: string[] = [];
+      let emitted = 0;
       const all = sceneBox();
       const dz = gopts.dropToFloor ? -all.min.z : 0;
       const A = (l: Link) => new THREE.Vector3(l.anchor[0], l.anchor[1], l.anchor[2] + dz);
@@ -418,10 +443,12 @@ export const cadPage: Page = {
           g.translate(0, 0, dz);
           g.translate(-anchor.x, -anchor.y, -anchor.z);
           for (const k of Object.keys(g.attributes)) if (k !== 'position') g.deleteAttribute(k);
-          localGeos.push(g);
           let mname = safeName(`${l.name}_${p.name}`).slice(0, 60);
           let k = 1; while (usedMesh.has(mname)) mname = `${safeName(`${l.name}_${p.name}`).slice(0, 56)}_${k++}`;
-          usedMesh.add(mname);
+          usedMesh.add(mname); // 제외해도 이름은 소비해서 재생성 시 이름이 바뀌지 않게
+          if (dropped.has(mname) || isDegenerate(g)) { skipped.push(mname); continue; }
+          localGeos.push(g);
+          emitted++;
           files.set(`meshes/${mname}.stl`, geometryToSTL(g));
           const flat = forced.has(mname) || isFlat(g);
           // 평평한 메시: 볼록 껍질·부피를 계산할 수 없으므로 inertia="shell" + 시각 전용
@@ -511,7 +538,7 @@ ${acts.length ? `  <actuator>\n${acts.join('\n')}\n  </actuator>\n` : ''}</mujoc
       let out = xml;
       try { out = formatXML(xml); } catch { /* keep */ }
       files.set('model.xml', new TextEncoder().encode(out));
-      return { out, files, flat: flatNames, meshNames: usedMesh };
+      return { out, files, flat: flatNames, meshNames: usedMesh, skipped, emitted };
     }
 
     const pending = takePendingCad();
