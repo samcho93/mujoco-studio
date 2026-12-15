@@ -14,7 +14,8 @@ from PIL import Image
 HERE = Path(__file__).parent
 CHASSIS_Z = 0.002                 # build_drive.py 의 chassis 몸체 높이
 WHEEL = dict(x=0.0, z=0.135, r=0.078, y=(0.30, 0.43))   # 가운데 로드휠 (측정값)
-TARGET = dict(chassis=40000, wheel_l=1500, wheel_r=1500)
+TARGET = dict(chassis=32000, wheel_l=1500, wheel_r=1500, belt_l=5000, belt_r=5000)
+BELT = dict(x=0.365, zc=0.135, r=0.135, band=0.04, ymin=0.295)   # 궤도 벨트 = 경로 바깥 4cm 띠
 TEX_SIZE = 2048
 
 
@@ -97,7 +98,13 @@ def main(glb, out):
     UV = np.asarray(g.visual.uv, np.float64)
     X, Y, Z = V.T
     lab = np.zeros(len(V), np.int8)
-    names = ["chassis", "wheel_l", "wheel_r"]
+    names = ["chassis", "wheel_l", "wheel_r", "belt_l", "belt_r"]
+    # 벨트: 측면에서 본 경기장(stadium) 모양 경로의 바깥 띠
+    ax = np.abs(X)
+    od = np.where(ax <= BELT["x"], np.minimum(Z - CHASSIS_Z, 2 * BELT["r"] - (Z - CHASSIS_Z)),
+                  BELT["r"] - np.hypot(ax - BELT["x"], Z - CHASSIS_Z - BELT["zc"]))
+    for k, sgn in ((3, 1), (4, -1)):
+        lab[(Y * sgn > BELT["ymin"]) & (od < BELT["band"])] = k
     for k, s in ((1, 1), (2, -1)):
         m = (Y * s > WHEEL["y"][0]) & (Y * s < WHEEL["y"][1]) & (np.hypot(X - WHEEL["x"], Z - WHEEL["z"]) < WHEEL["r"])
         lab[m] = k
@@ -119,7 +126,7 @@ def main(glb, out):
         tm = trimesh.Trimesh(sv, sf, process=True)
         trimesh.repair.fix_normals(tm, multibody=True)   # 뒤집힌 면 방향 통일
         sv, sf = np.asarray(tm.vertices), np.asarray(tm.faces)
-        if name == "chassis":
+        if not name.startswith("wheel"):
             org = np.array([0, 0, CHASSIS_Z])
         else:  # 바퀴 회전축 = 측정한 바퀴 중심 (월드 기준)
             org = np.array([WHEEL["x"], round(float(pv[:, 1].mean()), 4), WHEEL["z"] + CHASSIS_Z])
@@ -132,6 +139,8 @@ def main(glb, out):
     tex = np.asarray(g.visual.material.baseColorTexture.convert("RGB"))
     th, tw, _ = tex.shape
     vcol = tex[np.clip(((1 - UV[:, 1]) * (th - 1)).astype(int), 0, th - 1), np.clip((UV[:, 0] * (tw - 1)).astype(int), 0, tw - 1)]
+    for k, sgn in ((3, 1), (4, -1)):
+        stats[names[k]]["color"] = np.round(np.median(vcol[lab == k], axis=0) / 255, 3).tolist()
     bake(parts, V, vcol, out)
     (out / "_segments.json").write_text(json.dumps(stats, indent=1))
 

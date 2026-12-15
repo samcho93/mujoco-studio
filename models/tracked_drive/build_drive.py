@@ -31,6 +31,18 @@ def f(x):
     return f"{x:.4g}"
 
 
+def track_custom(R, xe, ty, tw, extra_hide=""):
+    """studio:track 선언 (좌/우). 벨트 바깥면은 러그 끝이 바퀴 접지면(반지름 R)과 맞도록 R-0.008."""
+    lines = []
+    for name, s in (("left", 1), ("right", -1)):
+        treads = ",".join(f"{name}_{r}_tread" for r in ("idler", "road1", "road2", "sprocket"))
+        lines.append(f'    <text name="studio:track:{name}" data="body=chassis joint={name}_sprocket_spin '
+                     f'x0={f(-xe)} x1={f(xe)} zc={f(R)} r={f(R - 0.008)} y={f(ty * s)} width={f(tw + 0.004)} '
+                     f'pitch=0.034 thick=0.016 lug=0.008 color=0.06,0.06,0.065 lugcolor=0.13,0.13,0.14 '
+                     f'hide={name}_belt,{name}_lug,{treads}{extra_hide}"/>')
+    return "\n".join(lines)
+
+
 def build():
     L, R, ty, tw = P["length"], P["wheel_r"], P["track_y"], P["track_w"]
     xe = L / 2 - R  # 끝 바퀴 위치
@@ -42,11 +54,11 @@ def build():
         out = [f"""
       <!-- {('왼쪽' if s > 0 else '오른쪽')} 궤도 -->
       <geom class="vis" type="box" size="{f(xe)} 0.006 0.095" pos="0 {f((ty - tw/2 - 0.03) * s)} {f(R)}" rgba="0.55 0.57 0.6 1"/>
-      <geom class="belt" type="box" size="{f(xe)} {f(tw/2)} 0.009" pos="0 {f(y)} {f(2*R - 0.009)}"/>
-      <geom class="belt" type="box" size="{f(xe)} {f(tw/2)} 0.009" pos="0 {f(y)} 0.009"/>"""]
+      <geom name="{name}_belt_top" class="belt" type="box" size="{f(xe)} {f(tw/2)} 0.009" pos="0 {f(y)} {f(2*R - 0.009)}"/>
+      <geom name="{name}_belt_bottom" class="belt" type="box" size="{f(xe)} {f(tw/2)} 0.009" pos="0 {f(y)} 0.009"/>"""]
         for i in range(-12, 13):
-            out.append(f'      <geom class="lug" type="box" size="0.012 {f(tw/2+0.002)} 0.006" pos="{f(i * xe / 12)} {f(y)} {f(2*R + 0.004)}"/>')
-            out.append(f'      <geom class="lug" type="box" size="0.012 {f(tw/2+0.002)} 0.004" pos="{f(i * xe / 12)} {f(y)} 0.004"/>')
+            out.append(f'      <geom name="{name}_lug_t{i + 12}" class="lug" type="box" size="0.012 {f(tw/2+0.002)} 0.006" pos="{f(i * xe / 12)} {f(y)} {f(2*R + 0.004)}"/>')
+            out.append(f'      <geom name="{name}_lug_b{i + 12}" class="lug" type="box" size="0.012 {f(tw/2+0.002)} 0.004" pos="{f(i * xe / 12)} {f(y)} 0.004"/>')
         for k, x in enumerate(wheel_x):
             role = "idler" if k == 0 else ("sprocket" if k == len(wheel_x) - 1 else f"road{k}")
             sp = "" if role != "sprocket" else f"""
@@ -116,6 +128,12 @@ def build():
         for role in ("idler", "road1", "road2"):
             mjcf += f'    <joint joint1="{name}_{role}_spin" joint2="{name}_sprocket_spin" polycoef="0 1 0 0 0" solref="0.005 1"/>\n'
     mjcf += f"""  </equality>
+
+  <!-- 움직이는 궤도 벨트: MuJoCo Studio 렌더러가 스프로킷 각도에 맞춰 러그를 경로를 따라 움직여 그림
+       (물리와 무관, 다른 뷰어에서는 무시되고 위의 정적인 벨트·러그 geom 이 보임) -->
+  <custom>
+{track_custom(R, xe, ty, tw)}
+  </custom>
 
   <actuator>
     <velocity name="left_drive" joint="left_sprocket_spin" kv="{f(P["drive_kv"])}" ctrlrange="{-P["max_speed"]} {P["max_speed"]}" forcerange="-60 60"/>

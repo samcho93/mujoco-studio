@@ -1510,58 +1510,58 @@ const trackedDrive = `<mujoco model="tracked_drive">
 
       <!-- 왼쪽 궤도 -->
       <geom class="vis" type="box" size="0.365 0.006 0.095" pos="0 0.27 0.135" rgba="0.55 0.57 0.6 1"/>
-      <geom class="belt" type="box" size="0.365 0.06 0.009" pos="0 0.36 0.261"/>
-      <geom class="belt" type="box" size="0.365 0.06 0.009" pos="0 0.36 0.009"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.365 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.365 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.3346 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.3346 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.3042 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.3042 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2737 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2737 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2433 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2433 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2129 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2129 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1825 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1825 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1521 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1521 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1217 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1217 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.09125 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.09125 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.06083 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.06083 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.03042 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.03042 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.03042 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.03042 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.06083 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.06083 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.09125 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.09125 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.1217 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.1217 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.1521 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.1521 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.1825 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.1825 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.2129 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.2129 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.2433 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.2433 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.2737 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.2737 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.3042 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.3042 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.3346 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.3346 0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.365 0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.365 0.36 0.004"/>
+      <geom name="left_belt_top" class="belt" type="box" size="0.365 0.06 0.009" pos="0 0.36 0.261"/>
+      <geom name="left_belt_bottom" class="belt" type="box" size="0.365 0.06 0.009" pos="0 0.36 0.009"/>
+      <geom name="left_lug_t0" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.365 0.36 0.274"/>
+      <geom name="left_lug_b0" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.365 0.36 0.004"/>
+      <geom name="left_lug_t1" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.3346 0.36 0.274"/>
+      <geom name="left_lug_b1" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.3346 0.36 0.004"/>
+      <geom name="left_lug_t2" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.3042 0.36 0.274"/>
+      <geom name="left_lug_b2" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.3042 0.36 0.004"/>
+      <geom name="left_lug_t3" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2737 0.36 0.274"/>
+      <geom name="left_lug_b3" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2737 0.36 0.004"/>
+      <geom name="left_lug_t4" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2433 0.36 0.274"/>
+      <geom name="left_lug_b4" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2433 0.36 0.004"/>
+      <geom name="left_lug_t5" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2129 0.36 0.274"/>
+      <geom name="left_lug_b5" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2129 0.36 0.004"/>
+      <geom name="left_lug_t6" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1825 0.36 0.274"/>
+      <geom name="left_lug_b6" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1825 0.36 0.004"/>
+      <geom name="left_lug_t7" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1521 0.36 0.274"/>
+      <geom name="left_lug_b7" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1521 0.36 0.004"/>
+      <geom name="left_lug_t8" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1217 0.36 0.274"/>
+      <geom name="left_lug_b8" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1217 0.36 0.004"/>
+      <geom name="left_lug_t9" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.09125 0.36 0.274"/>
+      <geom name="left_lug_b9" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.09125 0.36 0.004"/>
+      <geom name="left_lug_t10" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.06083 0.36 0.274"/>
+      <geom name="left_lug_b10" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.06083 0.36 0.004"/>
+      <geom name="left_lug_t11" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.03042 0.36 0.274"/>
+      <geom name="left_lug_b11" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.03042 0.36 0.004"/>
+      <geom name="left_lug_t12" class="lug" type="box" size="0.012 0.062 0.006" pos="0 0.36 0.274"/>
+      <geom name="left_lug_b12" class="lug" type="box" size="0.012 0.062 0.004" pos="0 0.36 0.004"/>
+      <geom name="left_lug_t13" class="lug" type="box" size="0.012 0.062 0.006" pos="0.03042 0.36 0.274"/>
+      <geom name="left_lug_b13" class="lug" type="box" size="0.012 0.062 0.004" pos="0.03042 0.36 0.004"/>
+      <geom name="left_lug_t14" class="lug" type="box" size="0.012 0.062 0.006" pos="0.06083 0.36 0.274"/>
+      <geom name="left_lug_b14" class="lug" type="box" size="0.012 0.062 0.004" pos="0.06083 0.36 0.004"/>
+      <geom name="left_lug_t15" class="lug" type="box" size="0.012 0.062 0.006" pos="0.09125 0.36 0.274"/>
+      <geom name="left_lug_b15" class="lug" type="box" size="0.012 0.062 0.004" pos="0.09125 0.36 0.004"/>
+      <geom name="left_lug_t16" class="lug" type="box" size="0.012 0.062 0.006" pos="0.1217 0.36 0.274"/>
+      <geom name="left_lug_b16" class="lug" type="box" size="0.012 0.062 0.004" pos="0.1217 0.36 0.004"/>
+      <geom name="left_lug_t17" class="lug" type="box" size="0.012 0.062 0.006" pos="0.1521 0.36 0.274"/>
+      <geom name="left_lug_b17" class="lug" type="box" size="0.012 0.062 0.004" pos="0.1521 0.36 0.004"/>
+      <geom name="left_lug_t18" class="lug" type="box" size="0.012 0.062 0.006" pos="0.1825 0.36 0.274"/>
+      <geom name="left_lug_b18" class="lug" type="box" size="0.012 0.062 0.004" pos="0.1825 0.36 0.004"/>
+      <geom name="left_lug_t19" class="lug" type="box" size="0.012 0.062 0.006" pos="0.2129 0.36 0.274"/>
+      <geom name="left_lug_b19" class="lug" type="box" size="0.012 0.062 0.004" pos="0.2129 0.36 0.004"/>
+      <geom name="left_lug_t20" class="lug" type="box" size="0.012 0.062 0.006" pos="0.2433 0.36 0.274"/>
+      <geom name="left_lug_b20" class="lug" type="box" size="0.012 0.062 0.004" pos="0.2433 0.36 0.004"/>
+      <geom name="left_lug_t21" class="lug" type="box" size="0.012 0.062 0.006" pos="0.2737 0.36 0.274"/>
+      <geom name="left_lug_b21" class="lug" type="box" size="0.012 0.062 0.004" pos="0.2737 0.36 0.004"/>
+      <geom name="left_lug_t22" class="lug" type="box" size="0.012 0.062 0.006" pos="0.3042 0.36 0.274"/>
+      <geom name="left_lug_b22" class="lug" type="box" size="0.012 0.062 0.004" pos="0.3042 0.36 0.004"/>
+      <geom name="left_lug_t23" class="lug" type="box" size="0.012 0.062 0.006" pos="0.3346 0.36 0.274"/>
+      <geom name="left_lug_b23" class="lug" type="box" size="0.012 0.062 0.004" pos="0.3346 0.36 0.004"/>
+      <geom name="left_lug_t24" class="lug" type="box" size="0.012 0.062 0.006" pos="0.365 0.36 0.274"/>
+      <geom name="left_lug_b24" class="lug" type="box" size="0.012 0.062 0.004" pos="0.365 0.36 0.004"/>
       <body name="left_idler" pos="0.365 0.36 0.135">
         <joint name="left_idler_spin" class="wheel"/>
         <geom name="left_idler_tread" class="tread" type="cylinder" size="0.135 0.06" zaxis="0 1 0"/>
@@ -1594,58 +1594,58 @@ const trackedDrive = `<mujoco model="tracked_drive">
 
       <!-- 오른쪽 궤도 -->
       <geom class="vis" type="box" size="0.365 0.006 0.095" pos="0 -0.27 0.135" rgba="0.55 0.57 0.6 1"/>
-      <geom class="belt" type="box" size="0.365 0.06 0.009" pos="0 -0.36 0.261"/>
-      <geom class="belt" type="box" size="0.365 0.06 0.009" pos="0 -0.36 0.009"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.365 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.365 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.3346 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.3346 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.3042 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.3042 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2737 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2737 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2433 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2433 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2129 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2129 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1825 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1825 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1521 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1521 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1217 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1217 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.09125 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.09125 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.06083 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.06083 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="-0.03042 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="-0.03042 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.03042 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.03042 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.06083 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.06083 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.09125 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.09125 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.1217 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.1217 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.1521 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.1521 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.1825 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.1825 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.2129 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.2129 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.2433 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.2433 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.2737 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.2737 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.3042 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.3042 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.3346 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.3346 -0.36 0.004"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.006" pos="0.365 -0.36 0.274"/>
-      <geom class="lug" type="box" size="0.012 0.062 0.004" pos="0.365 -0.36 0.004"/>
+      <geom name="right_belt_top" class="belt" type="box" size="0.365 0.06 0.009" pos="0 -0.36 0.261"/>
+      <geom name="right_belt_bottom" class="belt" type="box" size="0.365 0.06 0.009" pos="0 -0.36 0.009"/>
+      <geom name="right_lug_t0" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.365 -0.36 0.274"/>
+      <geom name="right_lug_b0" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.365 -0.36 0.004"/>
+      <geom name="right_lug_t1" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.3346 -0.36 0.274"/>
+      <geom name="right_lug_b1" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.3346 -0.36 0.004"/>
+      <geom name="right_lug_t2" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.3042 -0.36 0.274"/>
+      <geom name="right_lug_b2" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.3042 -0.36 0.004"/>
+      <geom name="right_lug_t3" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2737 -0.36 0.274"/>
+      <geom name="right_lug_b3" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2737 -0.36 0.004"/>
+      <geom name="right_lug_t4" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2433 -0.36 0.274"/>
+      <geom name="right_lug_b4" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2433 -0.36 0.004"/>
+      <geom name="right_lug_t5" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.2129 -0.36 0.274"/>
+      <geom name="right_lug_b5" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.2129 -0.36 0.004"/>
+      <geom name="right_lug_t6" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1825 -0.36 0.274"/>
+      <geom name="right_lug_b6" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1825 -0.36 0.004"/>
+      <geom name="right_lug_t7" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1521 -0.36 0.274"/>
+      <geom name="right_lug_b7" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1521 -0.36 0.004"/>
+      <geom name="right_lug_t8" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.1217 -0.36 0.274"/>
+      <geom name="right_lug_b8" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.1217 -0.36 0.004"/>
+      <geom name="right_lug_t9" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.09125 -0.36 0.274"/>
+      <geom name="right_lug_b9" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.09125 -0.36 0.004"/>
+      <geom name="right_lug_t10" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.06083 -0.36 0.274"/>
+      <geom name="right_lug_b10" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.06083 -0.36 0.004"/>
+      <geom name="right_lug_t11" class="lug" type="box" size="0.012 0.062 0.006" pos="-0.03042 -0.36 0.274"/>
+      <geom name="right_lug_b11" class="lug" type="box" size="0.012 0.062 0.004" pos="-0.03042 -0.36 0.004"/>
+      <geom name="right_lug_t12" class="lug" type="box" size="0.012 0.062 0.006" pos="0 -0.36 0.274"/>
+      <geom name="right_lug_b12" class="lug" type="box" size="0.012 0.062 0.004" pos="0 -0.36 0.004"/>
+      <geom name="right_lug_t13" class="lug" type="box" size="0.012 0.062 0.006" pos="0.03042 -0.36 0.274"/>
+      <geom name="right_lug_b13" class="lug" type="box" size="0.012 0.062 0.004" pos="0.03042 -0.36 0.004"/>
+      <geom name="right_lug_t14" class="lug" type="box" size="0.012 0.062 0.006" pos="0.06083 -0.36 0.274"/>
+      <geom name="right_lug_b14" class="lug" type="box" size="0.012 0.062 0.004" pos="0.06083 -0.36 0.004"/>
+      <geom name="right_lug_t15" class="lug" type="box" size="0.012 0.062 0.006" pos="0.09125 -0.36 0.274"/>
+      <geom name="right_lug_b15" class="lug" type="box" size="0.012 0.062 0.004" pos="0.09125 -0.36 0.004"/>
+      <geom name="right_lug_t16" class="lug" type="box" size="0.012 0.062 0.006" pos="0.1217 -0.36 0.274"/>
+      <geom name="right_lug_b16" class="lug" type="box" size="0.012 0.062 0.004" pos="0.1217 -0.36 0.004"/>
+      <geom name="right_lug_t17" class="lug" type="box" size="0.012 0.062 0.006" pos="0.1521 -0.36 0.274"/>
+      <geom name="right_lug_b17" class="lug" type="box" size="0.012 0.062 0.004" pos="0.1521 -0.36 0.004"/>
+      <geom name="right_lug_t18" class="lug" type="box" size="0.012 0.062 0.006" pos="0.1825 -0.36 0.274"/>
+      <geom name="right_lug_b18" class="lug" type="box" size="0.012 0.062 0.004" pos="0.1825 -0.36 0.004"/>
+      <geom name="right_lug_t19" class="lug" type="box" size="0.012 0.062 0.006" pos="0.2129 -0.36 0.274"/>
+      <geom name="right_lug_b19" class="lug" type="box" size="0.012 0.062 0.004" pos="0.2129 -0.36 0.004"/>
+      <geom name="right_lug_t20" class="lug" type="box" size="0.012 0.062 0.006" pos="0.2433 -0.36 0.274"/>
+      <geom name="right_lug_b20" class="lug" type="box" size="0.012 0.062 0.004" pos="0.2433 -0.36 0.004"/>
+      <geom name="right_lug_t21" class="lug" type="box" size="0.012 0.062 0.006" pos="0.2737 -0.36 0.274"/>
+      <geom name="right_lug_b21" class="lug" type="box" size="0.012 0.062 0.004" pos="0.2737 -0.36 0.004"/>
+      <geom name="right_lug_t22" class="lug" type="box" size="0.012 0.062 0.006" pos="0.3042 -0.36 0.274"/>
+      <geom name="right_lug_b22" class="lug" type="box" size="0.012 0.062 0.004" pos="0.3042 -0.36 0.004"/>
+      <geom name="right_lug_t23" class="lug" type="box" size="0.012 0.062 0.006" pos="0.3346 -0.36 0.274"/>
+      <geom name="right_lug_b23" class="lug" type="box" size="0.012 0.062 0.004" pos="0.3346 -0.36 0.004"/>
+      <geom name="right_lug_t24" class="lug" type="box" size="0.012 0.062 0.006" pos="0.365 -0.36 0.274"/>
+      <geom name="right_lug_b24" class="lug" type="box" size="0.012 0.062 0.004" pos="0.365 -0.36 0.004"/>
       <body name="right_idler" pos="0.365 -0.36 0.135">
         <joint name="right_idler_spin" class="wheel"/>
         <geom name="right_idler_tread" class="tread" type="cylinder" size="0.135 0.06" zaxis="0 1 0"/>
@@ -1686,6 +1686,13 @@ const trackedDrive = `<mujoco model="tracked_drive">
     <joint joint1="right_road1_spin" joint2="right_sprocket_spin" polycoef="0 1 0 0 0" solref="0.005 1"/>
     <joint joint1="right_road2_spin" joint2="right_sprocket_spin" polycoef="0 1 0 0 0" solref="0.005 1"/>
   </equality>
+
+  <!-- 움직이는 궤도 벨트: MuJoCo Studio 렌더러가 스프로킷 각도에 맞춰 러그를 경로를 따라 움직여 그림
+       (물리와 무관, 다른 뷰어에서는 무시되고 위의 정적인 벨트·러그 geom 이 보임) -->
+  <custom>
+    <text name="studio:track:left" data="body=chassis joint=left_sprocket_spin x0=-0.365 x1=0.365 zc=0.135 r=0.127 y=0.36 width=0.124 pitch=0.034 thick=0.016 lug=0.008 color=0.06,0.06,0.065 lugcolor=0.13,0.13,0.14 hide=left_belt,left_lug,left_idler_tread,left_road1_tread,left_road2_tread,left_sprocket_tread"/>
+    <text name="studio:track:right" data="body=chassis joint=right_sprocket_spin x0=-0.365 x1=0.365 zc=0.135 r=0.127 y=-0.36 width=0.124 pitch=0.034 thick=0.016 lug=0.008 color=0.06,0.06,0.065 lugcolor=0.13,0.13,0.14 hide=right_belt,right_lug,right_idler_tread,right_road1_tread,right_road2_tread,right_sprocket_tread"/>
+  </custom>
 
   <actuator>
     <velocity name="left_drive" joint="left_sprocket_spin" kv="25" ctrlrange="-12.0 12.0" forcerange="-60 60"/>
@@ -2191,7 +2198,7 @@ export const BUILTIN_ASSETS: BuiltinAsset[] = [
     tags: ['궤도', 'crawler', 'track', '구동부', '텍스처 메시', 'GLB'],
     features: ['textured mesh (.msh + baked PNG)', 'visual/collision geom split', 'equality joint coupling', 'velocity actuator (skid steer)', 'velocimeter/gyro sensor'],
     xml: '',
-    hosted: { dir: 'hosted/tracked-drive-skin-v1/', main: 'scene.xml', size: '8.7 MB', thumb: 'hosted/tracked-drive-skin-v1/thumb.jpg' },
+    hosted: { dir: 'hosted/tracked-drive-skin-v2/', main: 'scene.xml', size: '9.1 MB', thumb: 'hosted/tracked-drive-skin-v2/thumb.jpg' },
   },
   // physics
   {

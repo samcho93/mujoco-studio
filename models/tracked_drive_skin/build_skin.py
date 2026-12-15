@@ -7,7 +7,7 @@
   · chassis.msh: 프레임·데크·모터·궤도 벨트 (차체에 고정)
   · wheel_l/r.msh: 가운데 창으로 보이는 로드휠. 시각용 몸체+힌지를 스프로킷과 equality 로 묶어 함께 돈다.
 
-    python build_skin.py   → scene.xml (+ public/hosted/tracked-drive-skin-v1 사본)
+    python build_skin.py   → scene.xml (+ public/hosted/tracked-drive-skin-v2 사본)
 """
 import json
 import re
@@ -19,7 +19,7 @@ HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parent / "tracked_drive"))
 import build_drive  # noqa: E402
 
-SITE = HERE.parents[1] / "public" / "hosted" / "tracked-drive-skin-v1"
+SITE = HERE.parents[1] / "public" / "hosted" / "tracked-drive-skin-v2"
 
 
 def build():
@@ -39,9 +39,14 @@ def build():
     <mesh name="chassis_skin" file="chassis.msh" inertia="shell"/>
     <mesh name="wheel_l_skin" file="wheel_l.msh" inertia="shell"/>
     <mesh name="wheel_r_skin" file="wheel_r.msh" inertia="shell"/>
+    <mesh name="belt_l_skin" file="belt_l.msh" inertia="shell"/>
+    <mesh name="belt_r_skin" file="belt_r.msh" inertia="shell"/>
   </asset>""", 1)
     skin = """      <!-- 실사 메시 (시각 전용) -->
       <geom name="chassis_skin" type="mesh" mesh="chassis_skin" material="drive_skin" contype="0" conaffinity="0" group="1" density="0"/>
+      <!-- 정적인 궤도 벨트 메시: 다른 뷰어용. MuJoCo Studio 에서는 숨기고 움직이는 벨트(studio:track)를 그림 -->
+      <geom name="left_belt_skin" type="mesh" mesh="belt_l_skin" material="drive_skin" contype="0" conaffinity="0" group="1" density="0"/>
+      <geom name="right_belt_skin" type="mesh" mesh="belt_r_skin" material="drive_skin" contype="0" conaffinity="0" group="1" density="0"/>
 """
     for side, s in (("left", "l"), ("right", "r")):
         cy = seg[f"wheel_{s}"]["center_y"]
@@ -55,6 +60,12 @@ def build():
     eq = "".join(f'    <joint joint1="{side}_wheel_skin_spin" joint2="{side}_sprocket_spin" polycoef="0 1 0 0 0" solref="0.005 1"/>\n'
                  for side in ("left", "right"))
     xml = xml.replace("  </equality>", eq + "  </equality>", 1)
+    # 움직이는 벨트 색을 원본 벨트 색(중앙값)에 맞춤
+    col = seg["belt_l"]["color"]
+    band = ",".join(f"{c * 0.8:.3f}" for c in col)
+    lug = ",".join(f"{min(1, c * 1.25):.3f}" for c in col)
+    xml, n = re.subn(r"color=[0-9.,]+ lugcolor=[0-9.,]+", f"color={band} lugcolor={lug}", xml)
+    assert n == 2
     return xml
 
 
@@ -65,4 +76,4 @@ if __name__ == "__main__":
     for p in (HERE / "assets").glob("*"):
         if not p.name.startswith("_"):
             shutil.copy(p, SITE / "assets" / p.name)
-    print("wrote scene.xml (+ public/hosted/tracked-drive-skin-v1)")
+    print("wrote scene.xml (+ public/hosted/tracked-drive-skin-v2)")

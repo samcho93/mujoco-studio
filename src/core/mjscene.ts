@@ -1,7 +1,8 @@
 // Builds three.js objects from a compiled MjModel and updates them from MjData.
 import * as THREE from 'three';
 import { Viewport, disposeObject } from './viewport';
-import { GEOM, mj, MjModel, MjData } from './mujoco';
+import { GEOM, mj, MjModel, MjData, Names } from './mujoco';
+import { parseTracks, TrackVisual } from './tracks';
 
 export interface ViewOptions {
   shadows: boolean;
@@ -47,6 +48,8 @@ export class MjScene {
   private contactLines: THREE.LineSegments | null = null;
   private perturbLine: THREE.Line;
   private textures: THREE.Texture[] = [];
+  private tracks: TrackVisual[] = [];
+  private trackHidden = new Set<number>();
   private selectedBody = -1;
   opts: ViewOptions;
   model: MjModel;
@@ -255,6 +258,22 @@ export class MjScene {
       this.geomGroup.push(m.geom_group[g]);
       this.group.add(mesh);
     }
+    // 움직이는 궤도 벨트 (<custom><text name="studio:track:..."> 선언)
+    try {
+      const specs = parseTracks(m);
+      if (specs.length) {
+        const nm = new Names(m);
+        for (const sp of specs) {
+          const tv = new TrackVisual(sp);
+          this.tracks.push(tv);
+          this.group.add(tv.group);
+          for (let g = 0; g < ngeom; g++) {
+            const gn = nm.get('geom', g);
+            if (gn && sp.hide.some((h) => gn.startsWith(h))) this.trackHidden.add(g);
+          }
+        }
+      }
+    } catch (e) { console.warn('track visual', e); }
     // sites
     for (let s = 0; s < m.nsite; s++) {
       const geo = this.primitive(m.site_type[s], m.site_size, s * 3) ?? new THREE.SphereGeometry(m.site_size[s * 3] || 0.01, 12, 8);
@@ -311,7 +330,7 @@ export class MjScene {
     this.geoms.forEach((g, i) => {
       if (!g) return;
       const grp = this.geomGroup[i];
-      g.visible = grp >= 0 && grp < 6 ? o.groups[grp] : true;
+      g.visible = (grp >= 0 && grp < 6 ? o.groups[grp] : true) && !this.trackHidden.has(i);
       const mat = (g as THREE.Mesh).material as THREE.MeshStandardMaterial;
       mat.wireframe = o.wireframe;
       const base = (mat as any).userData.baseOpacity ?? 1;
@@ -384,6 +403,10 @@ export class MjScene {
         a.setDirection(this._d.set(xx[j * 3], xx[j * 3 + 1], xx[j * 3 + 2]).normalize());
         a.setColor(t === 2 ? 0x4f8cff : 0x33d17a);
       }
+    }
+    if (this.tracks.length) {
+      const xp = d.xpos, xm = d.xmat;
+      for (const tv of this.tracks) tv.update(d, (o, b) => setPose(o, xp, b * 3, xm, b * 9));
     }
     if (this.opts.contacts) this.updateContacts(d);
     this.highlight();
