@@ -328,9 +328,67 @@ export const cadPage: Page = {
     }
 
     // ---------- MJCF generation ----------
+    /** 평평한(두께≈0) 형상인지: 공분산의 최소 고유값으로 최적 평면에서의 두께를 구해 비교 */
+    function isFlat(g: THREE.BufferGeometry): boolean {
+      const pos = g.getAttribute('position') as THREE.BufferAttribute;
+      const n = pos.count;
+      if (n < 4) return true;
+      let mx = 0, my = 0, mz = 0;
+      for (let i = 0; i < n; i++) { mx += pos.getX(i); my += pos.getY(i); mz += pos.getZ(i); }
+      mx /= n; my /= n; mz /= n;
+      let xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+      for (let i = 0; i < n; i++) {
+        const x = pos.getX(i) - mx, y = pos.getY(i) - my, z = pos.getZ(i) - mz;
+        xx += x * x; xy += x * y; xz += x * z; yy += y * y; yz += y * z; zz += z * z;
+      }
+      // 대칭 3x3 행렬의 최소 고유값 (해석해)
+      const a = [xx / n, xy / n, xz / n, yy / n, yz / n, zz / n];
+      const p1 = a[1] ** 2 + a[2] ** 2 + a[4] ** 2;
+      const q = (a[0] + a[3] + a[5]) / 3;
+      const p2 = (a[0] - q) ** 2 + (a[3] - q) ** 2 + (a[5] - q) ** 2 + 2 * p1;
+      const pp = Math.sqrt(p2 / 6);
+      if (pp < 1e-30) return true;
+      const B = [(a[0] - q) / pp, a[1] / pp, a[2] / pp, (a[3] - q) / pp, a[4] / pp, (a[5] - q) / pp];
+      const detB = B[0] * (B[3] * B[5] - B[4] * B[4]) - B[1] * (B[1] * B[5] - B[4] * B[2]) + B[2] * (B[1] * B[4] - B[3] * B[2]);
+      const phi = Math.acos(Math.min(1, Math.max(-1, detB / 2))) / 3;
+      const eMax = q + 2 * pp * Math.cos(phi);
+      const eMin = q + 2 * pp * Math.cos(phi + (2 * Math.PI) / 3);
+      const thick = Math.sqrt(Math.max(0, eMin)), size = Math.sqrt(Math.max(0, eMax));
+      return thick < Math.max(1e-7, size * 1e-4);
+    }
+
     function generate(target: 'playground' | 'editor' | 'zip') {
       if (!parts.length) { toast('먼저 CAD 파일을 불러오세요', 'warn'); return; }
+      // 평평한 파트는 미리 감지하고, MuJoCo가 볼록 껍질/부피 계산을 거부한 메시는 이름을 모아 다시 생성합니다
+      const forced = new Set<string>();
+      for (let attempt = 0; attempt < 60; attempt++) {
+        const res = buildMJCF(forced);
+        const r = compileXML(res.out, res.files, 'model.xml');
+        if (!r.error) {
+          try { r.model.delete(); } catch { /* ignore */ }
+          finish(target, res);
+          return;
+        }
+        const m = /mesh '([^']+)' has coplanar vertices/.exec(r.error) ?? /mesh volume is too small: ?([^\s.]+)/.exec(r.error) ?? /mesh '([^']+)'.*(?:convex hull|qhull|too few)/i.exec(r.error);
+        if (m && res.meshNames.has(m[1]) && !forced.has(m[1])) { forced.add(m[1]); continue; }
+        toast('생성된 MJCF 컴파일 실패: ' + r.error, 'error', 8000); console.error(r.error, res.out);
+        return;
+      }
+      toast('생성된 MJCF 컴파일 실패: 문제 메시가 너무 많습니다', 'error', 8000);
+    }
+
+    function finish(target: 'playground' | 'editor' | 'zip', res: { out: string; files: FileMap; flat: string[]; meshNames: Set<string> }) {
+      const { files } = res;
+      if (res.flat.length) toast(`평평한(두께 0) 파트 ${res.flat.length}개는 볼록 껍질을 만들 수 없어 시각 전용 메시로 두고, 충돌은 얇은 박스로 대신했습니다: ${res.flat.slice(0, 4).join(', ')}${res.flat.length > 4 ? ' …' : ''}`, 'warn', 9000);
+      if (target === 'zip') { download(`${gopts.name}.zip`, zipFiles(files, gopts.name), 'application/zip'); return; }
+      workspace.load({ name: gopts.name, main: 'model.xml', files, source: 'cad' });
+      toast(`MJCF 생성 완료 — 링크 ${links.length}개, 메시 ${res.meshNames.size}개`, 'ok');
+      go(target);
+    }
+
+    function buildMJCF(forced: Set<string>) {
       const files: FileMap = new Map();
+      const flatNames: string[] = [];
       const all = sceneBox();
       const dz = gopts.dropToFloor ? -all.min.z : 0;
       const A = (l: Link) => new THREE.Vector3(l.anchor[0], l.anchor[1], l.anchor[2] + dz);
@@ -365,10 +423,22 @@ export const cadPage: Page = {
           let k = 1; while (usedMesh.has(mname)) mname = `${safeName(`${l.name}_${p.name}`).slice(0, 56)}_${k++}`;
           usedMesh.add(mname);
           files.set(`meshes/${mname}.stl`, geometryToSTL(g));
-          meshAssets.push(`    <mesh name="${mname}" file="${mname}.stl"/>`);
+          const flat = forced.has(mname) || isFlat(g);
+          // 평평한 메시: 볼록 껍질·부피를 계산할 수 없으므로 inertia="shell" + 시각 전용
+          meshAssets.push(`    <mesh name="${mname}" file="${mname}.stl"${flat ? ' inertia="shell"' : ''}/>`);
           const rgba = `${f(p.color.r)} ${f(p.color.g)} ${f(p.color.b)} 1`;
-          const coll = l.collision === 'mesh' ? ROBOT : ' contype="0" conaffinity="0" group="1"';
+          const coll = l.collision === 'mesh' && !flat ? ROBOT : ' contype="0" conaffinity="0" group="1"';
           lines.push(`${ind}  <geom name="${mname}" type="mesh" mesh="${mname}" rgba="${rgba}"${coll} density="0"/>`);
+          if (flat) {
+            flatNames.push(mname);
+            if (l.collision === 'mesh') { // 충돌은 얇은 박스로 대체
+              g.computeBoundingBox();
+              const pb = g.boundingBox!;
+              const hs = pb.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+              hs.set(Math.max(hs.x, 5e-4), Math.max(hs.y, 5e-4), Math.max(hs.z, 5e-4));
+              lines.push(`${ind}  <geom name="${mname}_col" type="box" size="${v3(hs)}" pos="${v3(pb.getCenter(new THREE.Vector3()))}" rgba="1 0.5 0 0.3" group="3"${ROBOT} density="0"/>`);
+            }
+          }
         }
         if (localGeos.length) {
           const merged = localGeos.length === 1 ? localGeos[0] : mergeGeometries(localGeos, false)!;
@@ -441,13 +511,7 @@ ${acts.length ? `  <actuator>\n${acts.join('\n')}\n  </actuator>\n` : ''}</mujoc
       let out = xml;
       try { out = formatXML(xml); } catch { /* keep */ }
       files.set('model.xml', new TextEncoder().encode(out));
-      const r = compileXML(out, files, 'model.xml');
-      if (r.error) { toast('생성된 MJCF 컴파일 실패: ' + r.error, 'error', 8000); console.error(r.error, out); return; }
-      try { r.model.delete(); } catch { /* ignore */ }
-      if (target === 'zip') { download(`${gopts.name}.zip`, zipFiles(files, gopts.name), 'application/zip'); return; }
-      workspace.load({ name: gopts.name, main: 'model.xml', files, source: 'cad' });
-      toast(`MJCF 생성 완료 — 링크 ${links.length}개, 메시 ${usedMesh.size}개`, 'ok');
-      go(target);
+      return { out, files, flat: flatNames, meshNames: usedMesh };
     }
 
     const pending = takePendingCad();
