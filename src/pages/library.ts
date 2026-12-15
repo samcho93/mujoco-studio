@@ -72,7 +72,10 @@ export const libraryPage: Page = {
     const setTab = (t: string) => { tab = t; history.replaceState(null, '', `#/library/${t}`); render(); };
     for (const [id, label] of [['builtin', `📦 기본 에셋 (${BUILTIN_ASSETS.length})`], ['mine', '⭐ 내 컬렉션'], ['online', '🌐 온라인 (Menagerie)']]) tabs.appendChild(h('button', { class: 'tab', 'data-tab': id, onclick: () => setTab(id) }, label));
 
-    const openAsset = (a: BuiltinAsset, page: string) => { workspace.loadXML(a.name, a.xml, 'asset:' + a.id); go(page); };
+    const openAsset = (a: BuiltinAsset, page: string) => {
+      if (a.hosted) { fetchOnline(new URL(a.hosted.dir, location.href).href, a.hosted.main, a.name, page, h('span')); return; }
+      workspace.loadXML(a.name, a.xml, 'asset:' + a.id); go(page);
+    };
 
     function render() {
       for (const b of Array.from(tabs.children)) b.classList.toggle('active', (b as HTMLElement).dataset.tab === tab);
@@ -89,19 +92,21 @@ export const libraryPage: Page = {
       const grid = h('div', { class: 'card-grid' });
       for (const a of list) {
         const img = h('img', { class: 'thumb', alt: a.name }) as HTMLImageElement;
-        requestThumb('b:' + a.id + ':' + a.xml.length, a.xml, img);
+        if (a.hosted) img.src = a.hosted.thumb;
+        else requestThumb('b:' + a.id + ':' + a.xml.length, a.xml, img);
         grid.appendChild(h('div', { class: 'asset-card' }, img,
           h('div', { class: 'ac-body' },
             h('div', { class: 'ac-title' }, h('b', null, a.name), h('span', { class: 'muted small' }, a.nameEn)),
             h('p', null, a.description),
             h('div', { class: 'tags' }, ...a.tags.map((t) => h('span', { class: 'tag' }, t))),
-            h('div', { class: 'feat small muted', tip: '이 모델에서 배울 수 있는 MJCF 기능' }, '🧩 ' + a.features.join(' · '))),
+            h('div', { class: 'feat small muted', tip: '이 모델에서 배울 수 있는 MJCF 기능' }, '🧩 ' + a.features.join(' · ')),
+            a.hosted ? h('div', { class: 'small muted', tip: '처음 열 때 한 번 받고, 이후에는 브라우저 캐시에서 바로 엽니다' }, `⬇ 메시·텍스처 파일 ${a.hosted.size} (처음 한 번 다운로드)`) : null),
           h('div', { class: 'ac-actions' },
             h('button', { class: 'btn small primary', onclick: () => openAsset(a, 'playground') }, '▶ 시뮬레이션'),
             h('button', { class: 'btn small', onclick: () => openAsset(a, 'viewer') }, '🔍 뷰어'),
             h('button', { class: 'btn small', onclick: () => openAsset(a, 'editor') }, '📝 코드'))));
       }
-      body.append(h('p', { class: 'muted' }, 'MuJoCo Studio에 직접 제작해 포함한 모델입니다. 외부 파일 없이 순수 MJCF로 작성되어 학습용 예제로 쓰기 좋습니다.'), cats,
+      body.append(h('p', { class: 'muted' }, 'MuJoCo Studio에 직접 제작해 포함한 모델입니다. 대부분 외부 파일 없이 순수 MJCF로 작성되어 학습용 예제로 쓰기 좋습니다. (⬇ 표시 모델은 메시·텍스처 파일을 함께 받습니다)'), cats,
         list.length ? grid : h('p', { class: 'muted' }, '검색 결과가 없습니다.'));
     }
 

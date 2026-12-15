@@ -41,7 +41,7 @@ for (const a of BUILTIN_ASSETS) {
   ids.add(a.id);
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(a.id)) problems.push(`id not kebab-case: ${a.id}`);
   if (!catIds.has(a.category)) problems.push(`${a.id}: unknown category ${a.category}`);
-  for (const k of ['name', 'nameEn', 'description', 'xml']) if (!a[k]) problems.push(`${a.id}: empty ${k}`);
+  for (const k of ['name', 'nameEn', 'description', ...(a.hosted ? [] : ['xml'])]) if (!a[k]) problems.push(`${a.id}: empty ${k}`);
   if (/file=/.test(a.xml)) problems.push(`${a.id}: references an external file`);
 }
 
@@ -50,6 +50,7 @@ const allFinite = (arr) => { for (let i = 0; i < arr.length; i++) if (!Number.is
 const rows = [];
 for (const a of BUILTIN_ASSETS) {
   if (ONLY.length && !ONLY.includes(a.id)) continue;
+  if (a.hosted) continue; // 사이트 호스팅 파일 묶음 모델은 models/ 의 Python 생성기에서 검증
   const row = { id: a.id, nbody: '-', ngeom: '-', nq: '-', nu: '-', nsensor: '-', nkey: '-', msPerSimSec: '-', status: 'OK', note: '' };
   let model, data;
   try {

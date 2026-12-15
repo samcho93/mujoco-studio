@@ -2,3 +2,4 @@ node_modules
 dist
 .claude/
 *.log
+models/robot_tortoise_skin/assets/
