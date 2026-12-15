@@ -18,6 +18,9 @@
   · 센서: 차체 위치/속도/자이로, 좌우 스프로킷 각속도
 """
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from grass_field import GRASS_ASSET, Terrain, patch_xml  # noqa: E402
 
 P = dict(
     length=1.00, track_w=0.12, track_y=0.36, wheel_r=0.135,
@@ -152,16 +155,32 @@ def build():
     return mjcf
 
 
-SCENE_EXTRA = """
+def grass_patches():
+    """잔디광장의 울퉁불퉁한 구역 (models/grass_field.py).
+    템플릿 주행 경로(x축 차선의 턱·경사로, 원점 남서쪽 2 m 사각형)는 평탄하게 비워 둔다."""
+    T = Terrain(7)
+    return patch_xml([
+        ("grass_rough", 2.4, 2.4, 2.0, 1.0, T.noise(0.15, 0.035), "잔요철 잔디 (~3.5 cm)"),
+        ("grass_mounds", -1.6, 3.0, 1.8, 1.4, T.mounds(9, (0.35, 0.7), 0.14), "완만한 둔덕 (최고 14 cm)"),
+        ("grass_washboard", 2.4, -2.6, 2.0, 1.0, T.washboard(0.6, 0.05, 0.01), "빨래판 둔턱 (5 cm, 파장 0.6 m)"),
+        ("grass_bumpy", 7.0, 0.0, 1.8, 2.0, T.add(T.noise(0.4, 0.08), T.noise(0.12, 0.025)), "경사로 너머 울퉁불퉁 (~10 cm)"),
+    ])
+
+
+_HF_ASSET, _HF_GEOMS = grass_patches()
+
+SCENE_EXTRA = f"""
   <statistic center="1 0 0.3" extent="3.5"/>
   <visual><headlight diffuse="0.6 0.6 0.6" ambient="0.35 0.35 0.35"/><global azimuth="-140" elevation="-22"/></visual>
   <asset>
-    <texture name="grid" type="2d" builtin="checker" rgb1="0.32 0.36 0.4" rgb2="0.26 0.29 0.33" width="512" height="512"/>
-    <material name="grid" texture="grid" texrepeat="10 10" reflectance="0.05"/>
+{GRASS_ASSET}
+{_HF_ASSET}
   </asset>
   <worldbody>
     <light pos="0 0 4" dir="0 0 -1" directional="true"/>
-    <geom name="floor" type="plane" size="0 0 0.05" material="grid" contype="1" conaffinity="1" condim="3"/>
+    <!-- 잔디광장: 평면 + 군데군데 울퉁불퉁한 구역(hfield) -->
+    <geom name="floor" type="plane" size="0 0 0.05" material="grass" contype="1" conaffinity="1" condim="3"/>
+{_HF_GEOMS}
     <!-- 장애물: 경사로, 턱, 흩어진 블록 -->
     <geom name="ramp" type="box" size="0.6 0.6 0.02" pos="3 0 0.12" euler="0 -12 0" rgba="0.6 0.5 0.35 1" contype="1" conaffinity="1"/>
     <geom name="ramp_top" type="box" size="0.5 0.6 0.13" pos="4.05 0 0.13" rgba="0.6 0.5 0.35 1" contype="1" conaffinity="1"/>

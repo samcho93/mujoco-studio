@@ -10,6 +10,10 @@ import math
 from pathlib import Path
 
 import numpy as np
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from grass_field import GRASS_ASSET, patch_xml, tortoise_patches  # noqa: E402
+_HF_ASSET, _HF_GEOMS = patch_xml(tortoise_patches(), friction="1.0 0.02 0.002")
 
 from rig import RIG, STAND_Z, yaw_of
 
@@ -101,8 +105,8 @@ def build():
 
   <asset>
     <texture type="skybox" builtin="gradient" rgb1="0.75 0.85 0.95" rgb2="0.95 0.95 0.9" width="512" height="512"/>
-    <texture name="grass" type="2d" builtin="checker" rgb1="0.58 0.52 0.30" rgb2="0.52 0.47 0.26" width="512" height="512"/>
-    <material name="grass" texture="grass" texrepeat="12 12" texuniform="true" reflectance="0"/>
+{GRASS_ASSET}
+{_HF_ASSET}
     <texture name="skin" type="2d" file="tortoise_skin.png"/>
     <material name="skin" texture="skin" specular="0.2" shininess="0.3"/>
     <mesh name="body" file="body.msh" inertia="shell"/>
@@ -117,6 +121,7 @@ def build():
   <worldbody>
     <light pos="1 -1 3" dir="-0.3 0.3 -1" directional="true" castshadow="true" diffuse="0.8 0.8 0.75"/>
     <geom name="ground" type="plane" size="0 0 0.05" material="grass" friction="1.0 0.02 0.002"/>
+{_HF_GEOMS}
     <body name="shell" pos="0 0 {f(Z)}">
       <freejoint name="root"/>
       <geom name="body_skin" class="skin" mesh="body"/>
@@ -163,10 +168,10 @@ if __name__ == "__main__":
     import shutil
     (HERE / "scene.xml").write_text(build(), encoding="utf-8")
     # 웹 Studio 라이브러리용 사본 (public/ → 사이트에 그대로 올라감)
-    site = HERE.parents[1] / "public" / "hosted" / "tortoise-skin-v1"
+    site = HERE.parents[1] / "public" / "hosted" / "tortoise-skin-v2"
     (site / "assets").mkdir(parents=True, exist_ok=True)
     shutil.copy(HERE / "scene.xml", site / "scene.xml")
     for p in (HERE / "assets").glob("*"):
         if not p.name.startswith("_"):
             shutil.copy(p, site / "assets" / p.name)
-    print("wrote scene.xml (+ public/hosted/tortoise-skin-v1)")
+    print("wrote scene.xml (+ public/hosted/tortoise-skin-v2)")

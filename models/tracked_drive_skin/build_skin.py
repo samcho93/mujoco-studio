@@ -7,7 +7,7 @@
   · chassis.msh: 프레임·데크·모터·궤도 벨트 (차체에 고정)
   · wheel_l/r.msh: 가운데 창으로 보이는 로드휠. 시각용 몸체+힌지를 스프로킷과 equality 로 묶어 함께 돈다.
 
-    python build_skin.py   → scene.xml (+ public/hosted/tracked-drive-skin-v2 사본)
+    python build_skin.py   → scene.xml (+ public/hosted/tracked-drive-skin-v3 사본)
 """
 import json
 import re
@@ -19,7 +19,7 @@ HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parent / "tracked_drive"))
 import build_drive  # noqa: E402
 
-SITE = HERE.parents[1] / "public" / "hosted" / "tracked-drive-skin-v2"
+SITE = HERE.parents[1] / "public" / "hosted" / "tracked-drive-skin-v3"
 
 
 def build():
@@ -76,4 +76,4 @@ if __name__ == "__main__":
     for p in (HERE / "assets").glob("*"):
         if not p.name.startswith("_"):
             shutil.copy(p, SITE / "assets" / p.name)
-    print("wrote scene.xml (+ public/hosted/tracked-drive-skin-v2)")
+    print("wrote scene.xml (+ public/hosted/tracked-drive-skin-v3)")

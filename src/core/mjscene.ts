@@ -145,6 +145,10 @@ export class MjScene {
         const sx = m.geom_size[g * 3] || this.extent * 5, sy = m.geom_size[g * 3 + 1] || this.extent * 5;
         if (uniform) t.repeat.set(repeat[0] * sx * 2, repeat[1] * sy * 2);
         else t.repeat.set(repeat[0], repeat[1]);
+      } else if (type === GEOM.HFIELD && uniform && m.geom_dataid[g] >= 0) {
+        // texuniform: 평면과 같은 밀도(미터당 repeat)로 맞춤
+        const h = m.geom_dataid[g];
+        t.repeat.set(repeat[0] * m.hfield_size[h * 4] * 2, repeat[1] * m.hfield_size[h * 4 + 1] * 2);
       } else t.repeat.set(repeat[0], repeat[1]);
       mat.map = t;
       if (m.geom_type[g] !== GEOM.PLANE) mat.color.set(0xffffff).multiply(new THREE.Color().setRGB(rgba[0], rgba[1], rgba[2]));
@@ -201,9 +205,12 @@ export class MjScene {
     const sx = m.hfield_size[hid * 4], sy = m.hfield_size[hid * 4 + 1], sz = m.hfield_size[hid * 4 + 2];
     const data: Float32Array = m.hfield_data;
     const pos = new Float32Array(nrow * ncol * 3);
+    const uv = new Float32Array(nrow * ncol * 2);
     for (let r = 0; r < nrow; r++)
       for (let c = 0; c < ncol; c++) {
         const i = r * ncol + c;
+        uv[i * 2] = c / (ncol - 1);
+        uv[i * 2 + 1] = r / (nrow - 1);
         pos[i * 3] = (c / (ncol - 1)) * 2 * sx - sx;
         pos[i * 3 + 1] = (r / (nrow - 1)) * 2 * sy - sy;
         pos[i * 3 + 2] = data[adr + i] * sz;
@@ -216,6 +223,7 @@ export class MjScene {
       }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     return geo;

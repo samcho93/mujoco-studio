@@ -10,6 +10,10 @@ import math
 from pathlib import Path
 
 import numpy as np
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from grass_field import GRASS_ASSET, patch_xml, tortoise_patches  # noqa: E402
+_HF_ASSET, _HF_GEOMS = patch_xml(tortoise_patches(), friction="1.0 0.02 0.002")
 
 # ---------------------------------------------------------------------------
 # 치수 (단위: m, kg) — 영상 속 풀·낙엽 크기를 기준으로 한 추정값
@@ -325,12 +329,12 @@ SCENE = """<mujoco model="robot_tortoise_scene">
   </visual>
   <asset>
     <texture type="skybox" builtin="gradient" rgb1="0.75 0.85 0.95" rgb2="0.95 0.95 0.9" width="512" height="512"/>
-    <texture name="grass" type="2d" builtin="checker" rgb1="0.58 0.52 0.30" rgb2="0.52 0.47 0.26" width="512" height="512"/>
-    <material name="grass" texture="grass" texrepeat="12 12" texuniform="true" reflectance="0"/>
+""" + GRASS_ASSET + "\n" + _HF_ASSET + """
   </asset>
   <worldbody>
     <light pos="1 -1 3" dir="-0.3 0.3 -1" directional="true" castshadow="true" diffuse="0.8 0.8 0.75"/>
     <geom name="ground" type="plane" size="0 0 0.05" material="grass" friction="1.0 0.02 0.002"/>
+""" + _HF_GEOMS + """
   </worldbody>
 </mujoco>
 """
@@ -341,8 +345,7 @@ def full_scene():
     head, rest = robot.split("<asset>", 1)
     extra_asset = """<asset>
     <texture type="skybox" builtin="gradient" rgb1="0.75 0.85 0.95" rgb2="0.95 0.95 0.9" width="512" height="512"/>
-    <texture name="grass" type="2d" builtin="checker" rgb1="0.58 0.52 0.30" rgb2="0.52 0.47 0.26" width="512" height="512"/>
-    <material name="grass" texture="grass" texrepeat="12 12" texuniform="true" reflectance="0"/>"""
+""" + GRASS_ASSET + "\n" + _HF_ASSET + """"""
     visual = """  <statistic center="0 0 0.25" extent="1.2"/>
   <visual>
     <headlight diffuse="0.6 0.6 0.6" ambient="0.35 0.35 0.35" specular="0 0 0"/>
@@ -353,6 +356,7 @@ def full_scene():
     out = out.replace("  <worldbody>\n", """  <worldbody>
     <light pos="1 -1 3" dir="-0.3 0.3 -1" directional="true" castshadow="true" diffuse="0.8 0.8 0.75"/>
     <geom name="ground" type="plane" size="0 0 0.05" material="grass" friction="1.0 0.02 0.002"/>
+""" + _HF_GEOMS + """
 """, 1)
     return out
 
