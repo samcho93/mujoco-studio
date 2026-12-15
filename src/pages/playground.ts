@@ -93,6 +93,33 @@ const wasReset = (t) => { const r = t < _lastT; _lastT = t; return r; };
 // ===== 도우미 끝 =====
 `;
 
+
+const TT_CORE = TORTOISE_CORE + `
+// ===== 궤도 거북이 도우미: 액추에이터 0..14 = 다리·목(위 엔진), 15 = left_drive, 16 = right_drive (rad/s, -35..35)
+// 다리 서보의 0점은 '접어서 든 자세'라 걸음 동작을 그대로 줘도 발이 땅에 닿지 않습니다 (배 아래 숨은 궤도로 이동).
+const TR = 0.0095, TMAXW = 35, TTRACK = 0.55;   // 바퀴 반지름, 최대 궤도 속도, 유효 궤도 간격(미끄럼 포함)
+const yaw = (q) => Math.atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] * q[5] + q[6] * q[6]));
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+function drive(data, v, w) {                     // v m/s (+ 앞), w rad/s (+ 왼쪽)
+  let l = (v - w * TTRACK / 2) / TR, r = (v + w * TTRACK / 2) / TR;
+  const s = Math.max(1, Math.abs(l) / TMAXW, Math.abs(r) / TMAXW);
+  data.ctrl[15] = l / s; data.ctrl[16] = r / s;
+}
+// 실제 이동에 맞춘 다리 흉내: 전진·후진·회전 속도에 따라 걸음 종류와 빠르기를 고름
+const STEP_V = 0.12;                             // 이 속도(m/s)에서 걸음 한 주기 = gait.period
+let _ph = 0, _lt = 0;
+function mimic(data, t, v, w) {
+  const dt = Math.max(0, Math.min(0.05, t - _lt)); _lt = t;
+  const turn = Math.abs(w) * TTRACK / 2, mag = Math.max(Math.abs(v), turn);
+  const g = Math.abs(v) >= turn ? (v >= 0 ? TROT_FWD : gait(-1, { period: 2.0, swing: 0.45, offset: TROT })) : (w > 0 ? TURN_LEFT : TURN_RIGHT);
+  _ph += dt * Math.min(2.5, mag / STEP_V);
+  legs(data.ctrl, _ph * g.period / 2, g, Math.min(1, mag / 0.04));
+}
+let _lastT = -1;
+const wasReset = (t) => { const r = t < _lastT; _lastT = t; if (r) { _ph = 0; _lt = 0; } return r; };
+// ===== 도우미 끝 =====
+`;
+
 const SCRIPT_TEMPLATES: Record<string, { label: string; code: string }> = {
   sine: {
     label: '사인파 입력',
@@ -351,6 +378,64 @@ function control(model, data, t) {
   const p = runPlan(data.ctrl, t, PLAN);
   const name = p.crouch ? '쉬기' : p.gait ? Object.entries({ WALK, BACK, TROT_FWD, TURN_LEFT, TURN_RIGHT }).find(([, g]) => g === p.gait)?.[0] ?? '걸음' : '두리번';
   if (name !== shown) { shown = name; console.log('순찰: ' + name + ' (t=' + t.toFixed(1) + 's)'); }
+}`,
+  },
+  tt_keys: {
+    label: '궤도 거북이: 키보드 조종',
+    code: TT_CORE + `
+// 에셋 라이브러리의 "궤도 거북이"용. 배 아래 숨은 궤도로 달리고, 다리는 공중에서 걷는 흉내만 냅니다.
+//   W / S : 전진 / 후진      A / D : 왼쪽 / 오른쪽 회전      Shift : 빠르게      (뷰 화면을 한 번 클릭한 뒤)
+const SPEED = 0.12, FAST = 0.3, TURN = 0.8, ACCEL = 2.0;
+const keys = window.__trackKeys || (window.__trackKeys = {});
+if (!window.__trackKeysOn) {
+  window.__trackKeysOn = true;
+  const ok = (e) => !(e.target.closest && e.target.closest('input, textarea, select, [contenteditable], .cm-editor'));
+  window.addEventListener('keydown', (e) => { if (ok(e)) keys[e.key.toLowerCase()] = true; if (e.key === 'Shift') keys.shift = true; });
+  window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; if (e.key === 'Shift') keys.shift = false; });
+  window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+}
+let v = 0, w = 0, last = 0;
+function control(model, data, t) {
+  if (model.nu !== 17) return;      // 궤도 거북이 모델이 아니면 아무것도 하지 않음
+  if (wasReset(t)) { v = 0; w = 0; last = 0; }
+  const dt = Math.max(0, t - last); last = t;
+  const tv = ((keys.w ? 1 : 0) - (keys.s ? 1 : 0)) * (keys.shift ? FAST : SPEED);
+  const tw = ((keys.a ? 1 : 0) - (keys.d ? 1 : 0)) * TURN;
+  const a = 1 - Math.exp(-ACCEL * dt * 3);
+  v += (tv - v) * a; w += (tw - w) * a;
+  drive(data, v, w);
+  mimic(data, t, v, w);
+  neck(data.ctrl, t, 0.25 + 0.3 * Math.abs(w), 6);   // 돌 때는 고개도 그쪽으로
+  if (Math.abs(w) > 0.05) data.ctrl[12] = Math.max(-0.6, Math.min(0.6, 0.5 * w));
+}`,
+  },
+  tt_patrol: {
+    label: '궤도 거북이: 순찰 미션',
+    code: TT_CORE + `
+// 순서표대로 달리고 돌고 멈추고 숨습니다. 다리는 실제 이동 속도에 맞춰 걷는 흉내를 냅니다.
+// v: 전진 속도(m/s, - 후진), w: 회전(rad/s, + 왼쪽), look: 두리번 세기, crouch: 등껍질 속으로 숨기
+const PLAN = [
+  { dur: 10, v: 0.12, w: 0 },            // 천천히 직진
+  { dur: 4, v: 0, w: 0.8 },              // 제자리에서 왼쪽으로
+  { dur: 8, v: 0.25, w: 0 },             // 빠르게 직진
+  { dur: 4, v: 0, w: 0, look: 0.6 },     // 멈춰서 두리번
+  { dur: 10, v: 0.12, w: -0.35 },        // 오른쪽으로 크게 돌기
+  { dur: 6, v: 0, w: 0, crouch: 1 },     // 숨기
+  { dur: 5, v: -0.08, w: 0 },            // 살금살금 후진
+];
+let shown = -1;
+function control(model, data, t) {
+  if (model.nu !== 17) return;
+  wasReset(t);
+  const total = PLAN.reduce((a, p) => a + p.dur, 0);
+  let tt = t % total, k = 0;
+  while (tt >= PLAN[k].dur) { tt -= PLAN[k].dur; k++; }
+  const p = PLAN[k], e = smooth(Math.min(tt, p.dur - tt));   // 구간 경계에서 1초씩 부드럽게
+  const v = (p.v ?? 0) * e, w = (p.w ?? 0) * e;
+  drive(data, v, w);
+  if (p.crouch) crouch(data.ctrl, smooth(Math.min(tt / 1.5, (p.dur - tt) / 1.5)));
+  else { mimic(data, t, v, w); neck(data.ctrl, t, p.look ?? 0.25, p.look ? 3 : 9); }
+  if (k !== shown) { shown = k; console.log('순찰 ' + (k + 1) + '/' + PLAN.length + ' (t=' + t.toFixed(1) + 's)'); }
 }`,
   },
   pd: {
