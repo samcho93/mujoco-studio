@@ -1,10 +1,10 @@
 """궤도 거북이: 로봇 거북이(실사 메시) 배 아래에 단 궤도 구동부로 달리고, 다리는 땅에 닿지 않고 걷는 흉내만 낸다.
 
-    python build.py   → scene.xml (+ public/hosted/tortoise-tracked-v2 사본)
+    python build.py   → scene.xml (+ public/hosted/tortoise-tracked-v3 사본)
 
 · 거북이 몸·다리·목·스킨 메시는 robot_tortoise_skin 과 같다 (액추에이터 0..14 = 다리·목 위치 서보 15개).
-· 몸을 조금 올리고(DROP<0) 다리 서보의 0점을 살짝 접은 자세로 옮겨 발이 지면에서 떠 있다. 다리·발 충돌도 끈다.
-· 궤도 구동부(높이 약 6.5 cm, 길이 43 cm, 폭 ±11 cm)는 등껍질 몸체에 고정, 배 바로 아래에 붙어 옆에서 보인다.
+· 몸을 DROP 만큼 낮추고 다리 서보의 0점을 살짝 접은 자세로 옮겨 발이 지면 위 약 1 cm에 떠 있다. 다리·발 충돌도 끈다.
+· 궤도 구동부(높이 약 6.5 cm, 길이 43 cm, 폭 ±11 cm)는 등껍질 몸체에 고정, 위쪽 절반이 배 속에 들어가 아래 절반만 보인다.
 · 액추에이터 15 = left_drive, 16 = right_drive (궤도 속도 서보, rad/s). 같은 쪽 바퀴는 equality 로 연동.
 """
 import re
@@ -17,16 +17,16 @@ SKIN = HERE.parent / "robot_tortoise_skin"
 sys.path.insert(0, str(SKIN))
 import build_skin  # noqa: E402
 
-DROP = -0.012                # 몸을 1.2 cm 올림 → 배 바닥이 지면 위 약 8 cm, 그 아래에 궤도
+DROP = 0.035                 # 몸을 3.5 cm 낮춤 → 배 바닥이 지면 위 약 3.3 cm, 궤도 위쪽 절반이 배에 가려짐
 R = 0.031                    # 바퀴(=궤도 접지면) 반지름 → 궤도 높이 약 6.5 cm
 X0, X1 = -0.28, 0.15         # 궤도 뒤·앞 끝 (배 길이의 절반 이상, 배 바닥이 평평한 구간)
 TY, TW = 0.085, 0.05         # 궤도 중심 y, 폭 → 바깥 끝 |y| = 0.11 (배 가장자리 안쪽)
 NW = 5                       # 한쪽 바퀴 수 (앞 아이들러, 로드휠 3, 뒤 스프로킷)
 WHEEL_M, BODY_M = 0.1, 1.2   # 바퀴 질량, 구동부 몸체(모터·배터리) 질량 — 등껍질에서 빼서 총 20 kg 유지
 MAXW = 11                    # 최대 궤도 속도 rad/s (≈ 0.34 m/s)
-TUCK = {"pitch": -0.12, "bend": 0.06}  # 다리를 살짝 접어 드는 기본 자세 (서보 0 = 이 자세)
+TUCK = {"pitch": -0.28, "bend": 0.1}   # 다리를 살짝 접어 발이 지면 위 약 1 cm에 뜨는 기본 자세 (서보 0 = 이 자세)
 KP, KV = 300, 15
-BUMP = 0.6                   # 잔디 요철 높이 배율 (배 아래 궤도 높이 6.5 cm로 넘을 수 있는 정도)
+BUMP = 0.35                  # 잔디 요철 높이 배율 (배 아래 틈 3.3 cm로 넘을 수 있는 정도)
 
 
 def f(x):
@@ -131,9 +131,9 @@ if __name__ == "__main__":
             shutil.copy(p, HERE / "assets" / p.name)
     xml = build()
     (HERE / "scene.xml").write_text(xml, encoding="utf-8")
-    site = HERE.parents[1] / "public" / "hosted" / "tortoise-tracked-v2"
+    site = HERE.parents[1] / "public" / "hosted" / "tortoise-tracked-v3"
     (site / "assets").mkdir(parents=True, exist_ok=True)
     shutil.copy(HERE / "scene.xml", site / "scene.xml")
     for p in (HERE / "assets").glob("*"):
         shutil.copy(p, site / "assets" / p.name)
-    print("wrote scene.xml (+ public/hosted/tortoise-tracked-v2)")
+    print("wrote scene.xml (+ public/hosted/tortoise-tracked-v3)")
