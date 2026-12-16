@@ -307,7 +307,8 @@ export const editorPage: Page = {
       sel = nd;
       ed.highlight(nd ? { start: nd.start, end: nd.end, tagEnd: nd.tagEnd } : null, source !== 'code' && source !== 'refresh');
       const geoms = nd ? geomsFor(nd) : [];
-      view.scene?.setHighlight(geoms);
+      view.scene?.setHighlight(geoms, nd ? bodiesFor(nd) : []);
+      selVer++;
       view.scene?.select(-1);
       markOutline(source !== 'tree');
       renderInspector();
@@ -351,6 +352,20 @@ export const editorPage: Page = {
       return out;
     }
 
+    /** Compiled body ids belonging to a source node (the body itself and all nested bodies, or a joint/site's own body). */
+    function bodiesFor(nd: XNode): number[] {
+      if (!mapped) return [];
+      let target: XNode | null = nd;
+      if (!inside(nd, 'worldbody')) return [];
+      if (!['body', 'frame', 'replicate'].includes(nd.tag)) target = nd.tag === 'geom' ? null : ancestors(nd).find((a) => a.tag === 'body') ?? null;
+      if (!target) return [];
+      const out: number[] = [];
+      bodyNode.forEach((bn, b) => { if (b > 0 && bn && (bn === target || ancestors(bn).includes(target!))) out.push(b); });
+      return out;
+    }
+
+    const extraBox = new THREE.Box3();
+    let selVer = 0, extraVer = -1;
     function updateSelBox() {
       const sc = view.scene;
       if (!sel || !sc) { selBox.visible = false; return; }
@@ -362,6 +377,8 @@ export const editorPage: Page = {
         o.updateMatrixWorld(true);
         box.expandByObject(o);
       }
+      if (extraVer !== selVer) { extraBox.makeEmpty(); sc.expandByHighlightedExtras(extraBox); extraVer = selVer; }
+      box.union(extraBox);
       selBox.visible = !box.isEmpty();
     }
 
@@ -444,6 +461,7 @@ export const editorPage: Page = {
       const mp = new Map<number, THREE.Matrix4>();
       for (const g of drag.geoms) mp.set(g, delta);
       view.scene.poseOverride = mp;
+      view.scene.bodyOverride = drag.t.kind === 'body' ? { bodies: new Set(bodiesFor(drag.nd)), mtx: delta } : null;
       const st = drag;
       const dp = proxy.position.clone().sub(st.p0);
       const ang = THREE.MathUtils.radToDeg(2 * Math.acos(Math.min(1, Math.abs(proxy.quaternion.clone().multiply(st.q0.clone().invert()).w))));
@@ -452,7 +470,7 @@ export const editorPage: Page = {
     function endDrag() {
       const st = drag;
       drag = null;
-      if (view.scene) view.scene.poseOverride = null;
+      if (view.scene) { view.scene.poseOverride = null; view.scene.bodyOverride = null; }
       if (!st) return;
       const changes = dragChanges(st);
       if (!changes) { updateGizmo(); return; }
@@ -735,7 +753,7 @@ export const editorPage: Page = {
       if (nd.tag === 'geom') {
         const ty = geomType(nd);
         const sec = section('형상', 'geom의 모양과 크기. MuJoCo의 size는 "반"(half) 치수입니다.');
-        const tsel = h('select', { class: 'input small' }, ...['sphere', 'capsule', 'cylinder', 'box', 'ellipsoid', 'plane', 'mesh'].map((t) => h('option', { value: t, selected: t === ty }, `${GEOM_ICON[t]} ${t}`))) as HTMLSelectElement;
+        const tsel = h('select', { class: 'input small' }, ...[...new Set(['sphere', 'capsule', 'cylinder', 'box', 'ellipsoid', 'plane', 'mesh', ty])].map((t) => h('option', { value: t, selected: t === ty }, `${GEOM_ICON[t] ?? '•'} ${t}`))) as HTMLSelectElement;
         tsel.onchange = () => edit({ type: tsel.value });
         sec.appendChild(h('div', { class: 'ved-row' }, h('label', null, '타입'), tsel));
         let labels = SIZE_LABELS[ty];

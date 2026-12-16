@@ -488,6 +488,7 @@ export class MjScene {
       const xp = d.xpos, xm = d.xmat;
       for (const tv of this.tracks) tv.update(d, (o, b) => setPose(o, xp, b * 3, xm, b * 9));
     }
+    this.applyBodyOverride();
     if (this.opts.contacts) this.updateContacts(d);
     this.highlight();
   }
@@ -540,9 +541,31 @@ export class MjScene {
   /** Editor: explicit set of highlighted geoms (overrides body selection highlight). */
   private hlGeoms: Set<number> | null = null;
   private hlVer = 0;
-  setHighlight(geoms: Iterable<number> | null) {
+  /** Editor: world transform applied to skins/tracks driven by these bodies (live gizmo preview). */
+  bodyOverride: { bodies: Set<number>; mtx: THREE.Matrix4 } | null = null;
+  private applyBodyOverride() {
+    const o = this.bodyOverride;
+    if (this.skins) this.skins.meshes.forEach((m, i) => {
+      const on = !!o && o.bodies.has(this.skins!.mainBody(i));
+      if (!on && m.matrixAutoUpdate) return;
+      m.matrixAutoUpdate = false;
+      if (on) m.matrix.copy(o!.mtx); else m.matrix.identity();
+      m.matrixWorldNeedsUpdate = true;
+    });
+    if (o) for (const tv of this.tracks) if (o.bodies.has(tv.spec.body)) { tv.group.matrix.premultiply(o.mtx); tv.group.matrixWorldNeedsUpdate = true; }
+  }
+  private hlBodies = new Set<number>();
+  setHighlight(geoms: Iterable<number> | null, bodies: Iterable<number> = []) {
     this.hlGeoms = geoms ? new Set(geoms) : null;
+    this.hlBodies = new Set(bodies);
     this.hlVer++;
+  }
+  /** Expand `box` by the non-geom visuals (skin parts, tracks) of the highlighted bodies. */
+  expandByHighlightedExtras(box: THREE.Box3) {
+    if (!this.hlBodies.size) return box;
+    if (this.skins) this.skins.meshes.forEach((_m, i) => this.skins!.boxFor(i, this.hlBodies, box));
+    for (const tv of this.tracks) if (this.hlBodies.has(tv.spec.body)) { tv.group.updateMatrixWorld(true); box.expandByObject(tv.group); }
+    return box;
   }
   get selected() { return this.selectedBody; }
   private lastHl = -2;
@@ -557,14 +580,31 @@ export class MjScene {
       mat.emissive.set(on ? 0x2c5cff : 0x000000);
       mat.emissiveIntensity = on ? 0.55 : 0;
     }
+    const tint = (o: THREE.Object3D, on: boolean) => o.traverse((c) => {
+      const mt = (c as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (mt && (mt as any).emissive) { mt.emissive.set(on ? 0x2c5cff : 0x000000); mt.emissiveIntensity = on ? 0.45 : 0; }
+    });
+    if (this.skins) this.skins.meshes.forEach((m, i) => tint(m, this.hlBodies.has(this.skins!.mainBody(i))));
+    for (const tv of this.tracks) tint(tv.group, this.hlBodies.has(tv.spec.body));
   }
 
   pick(ev: { clientX: number; clientY: number }) {
-    const objs = this.geoms.filter((g): g is THREE.Object3D => !!g && g.visible);
+    const objs: THREE.Object3D[] = this.geoms.filter((g): g is THREE.Object3D => !!g && g.visible);
+    const skinMeshes = this.skins && this.skins.group.visible ? this.skins.meshes.filter((m) => m.visible) : [];
+    for (const m of skinMeshes) { m.geometry.computeBoundingSphere(); m.geometry.computeBoundingBox(); objs.push(m); }
+    for (const tv of this.tracks) if (tv.group.visible) objs.push(...tv.group.children);
     const hits = this.vp.raycast(ev, objs);
     if (!hits.length) return null;
     const h = hits[0];
-    return { geomId: h.object.userData.geomId as number, bodyId: h.object.userData.bodyId as number, point: h.point.clone(), isPlane: !!h.object.userData.isPlane };
+    const ud = h.object.userData;
+    if (ud.skinId !== undefined) {
+      const v = h.face ? h.face.a : -1;
+      const body = v >= 0 ? this.skins!.bodyAtVertex(ud.skinId, v) : -1;
+      return { geomId: -1, bodyId: body >= 0 ? body : this.skins!.mainBody(ud.skinId), point: h.point.clone(), isPlane: false };
+    }
+    const tv = this.tracks.find((t) => t.group.children.includes(h.object));
+    if (tv) return { geomId: -1, bodyId: tv.spec.body, point: h.point.clone(), isPlane: false };
+    return { geomId: ud.geomId as number, bodyId: ud.bodyId as number, point: h.point.clone(), isPlane: !!ud.isPlane };
   }
 
   showPerturb(from: THREE.Vector3 | null, to?: THREE.Vector3) {

@@ -74,6 +74,45 @@ export class SkinSet {
 
   get meshes() { return this.skins.map((s) => s.mesh); }
   groupOf(i: number) { return this.skins[i].group; }
+  /** Body whose bone weighs most on vertex v of skin i (for picking). */
+  bodyAtVertex(i: number, v: number): number {
+    let best = -1, bw = -1;
+    for (const b of this.skins[i].bones) {
+      const ids = b.ids;
+      for (let k = 0; k < ids.length; k++) if (ids[k] === v && b.w[k] > bw) { bw = b.w[k]; best = b.body; }
+    }
+    return best;
+  }
+  /** Dominant body per vertex of skin i (cached). */
+  private dom: (Int32Array | undefined)[] = [];
+  dominant(i: number): Int32Array {
+    let d = this.dom[i];
+    if (d) return d;
+    const s = this.skins[i];
+    const nv = s.rest.length / 3;
+    d = new Int32Array(nv).fill(-1);
+    const best = new Float32Array(nv).fill(-1);
+    for (const b of s.bones) for (let k = 0; k < b.ids.length; k++) { const v = b.ids[k]; if (b.w[k] > best[v]) { best[v] = b.w[k]; d[v] = b.body; } }
+    this.dom[i] = d;
+    return d;
+  }
+  /** World bounding box of the vertices of skin i mainly driven by the given bodies (empty box if none). */
+  boxFor(i: number, bodies: Set<number>, box: THREE.Box3): THREE.Box3 {
+    const d = this.dominant(i);
+    const P = this.skins[i].mesh.geometry.getAttribute('position').array as Float32Array;
+    const v3 = new THREE.Vector3();
+    for (let v = 0; v < d.length; v++) if (bodies.has(d[v])) box.expandByPoint(v3.set(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]));
+    return box;
+  }
+  /** Body with the largest total bone weight in skin i. */
+  mainBody(i: number): number {
+    const s = this.skins[i];
+    if ((s as any)._main !== undefined) return (s as any)._main;
+    let best = -1, bw = -1;
+    for (const b of s.bones) { let t = 0; for (let k = 0; k < b.w.length; k++) t += b.w[k]; if (t > bw) { bw = t; best = b.body; } }
+    (s as any)._main = best;
+    return best;
+  }
 
   update(d: MjData) {
     const xp = d.xpos, xq = d.xquat;
