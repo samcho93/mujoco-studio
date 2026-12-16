@@ -8,7 +8,7 @@ import { go, openDialog } from '../core/actions';
 const TOOLS = [
   { id: 'viewer', icon: '🔍', title: '뷰어', text: '모델 구조(바디·관절·geom)를 트리로 살펴보고, 관절 슬라이더로 기구학을 확인합니다.', help: 'viewer' },
   { id: 'playground', icon: '🎮', title: '플레이그라운드', text: '실제 MuJoCo 물리로 시뮬레이션. 액추에이터 조작, 그래프, 컨트롤러 스크립트, 마우스로 끌기.', help: 'playground' },
-  { id: 'editor', icon: '📝', title: 'MJCF 에디터', text: '구문 강조 에디터 + 실시간 3D 미리보기 + 오류 표시 + 스니펫 + 요소 레퍼런스.', help: 'editor' },
+  { id: 'editor', icon: '📝', title: 'MJCF 에디터', text: '3D에서 클릭·드래그로 편집(이동·회전·크기 기즈모) + 선택한 요소의 XML 위치 하이라이트 + 구조 트리 + 속성 패널.', help: 'editor' },
   { id: 'urdf', icon: '🔄', title: 'URDF → MJCF', text: 'ROS URDF와 메시를 MuJoCo 엔진의 공식 파서로 정확하게 MJCF로 변환합니다.', help: 'urdf' },
   { id: 'cad', icon: '📐', title: 'CAD 임포트', text: 'STEP/IGES/STL/OBJ 등 기구 도면을 불러와 링크·관절을 지정하고 MJCF를 생성합니다.', help: 'cad' },
   { id: 'library', icon: '📚', title: '에셋 라이브러리', text: '직접 제작한 내장 모델, 내 컬렉션, MuJoCo Menagerie 온라인 가져오기.', help: 'library' },

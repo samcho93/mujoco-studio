@@ -86,7 +86,7 @@ export const editorPage: Page = {
     const collapsed = new Set<string>(JSON.parse(localStorage.getItem('vedCollapsed') || '["asset","default","actuator","sensor","tendon","equality","contact","keyframe","visual","extension","custom","deformable"]'));
     const undoStack: string[] = [];
     const redoStack: string[] = [];
-    let rightW = +(localStorage.getItem('vedRightW') || 520);
+    let rightW = +(localStorage.getItem('vedRightW') || 470);
     let codeH = +(localStorage.getItem('vedCodeH') || 0);
 
     // ------------------------------------------------------------ DOM
@@ -109,7 +109,7 @@ export const editorPage: Page = {
     const snippetSel = h('select', { class: 'input small', tip: '커서 위치에 MJCF 코드 조각을 삽입합니다' }, h('option', { value: '' }, '➕ 스니펫…'),
       ...[...new Set(SNIPPETS.map((s) => s.group))].map((g) => h('optgroup', { label: g }, ...SNIPPETS.map((s, i) => (s.group === g ? h('option', { value: String(i) }, s.label) : null))))) as HTMLSelectElement;
     const codeBar = h('div', { class: 'ed-toolbar' },
-      h('b', { class: 'small' }, 'XML'),
+      helpBtn('editor'),
       h('button', { class: 'btn primary small', tip: '컴파일해서 3D에 반영 (Ctrl+S)', onclick: () => apply(true) }, '✔ 적용'),
       checkbox('자동', autoApply, (v) => { autoApply = v; localStorage.setItem('edAuto', v ? '1' : '0'); }, '입력을 멈추면 자동으로 컴파일합니다'),
       h('button', { class: 'btn small', tip: 'XML 들여쓰기 정리', onclick: () => { try { commit(formatXML(ed.value)); } catch (e: any) { toast(e.message, 'error'); } } }, '⇥ 포맷'),
@@ -144,8 +144,7 @@ export const editorPage: Page = {
       h('button', { class: 'vt-btn', tip: '선택 요소로 카메라 이동 (F)', onclick: () => focusSel() }, h('span', null, '⌖'), h('small', null, '초점')),
       h('span', { class: 'vt-sep' }), undoBtn, redoBtn,
       h('div', { class: 'grow' }),
-      h('button', { class: 'btn small', tip: '현재 모델로 물리 시뮬레이션', onclick: () => { apply(true); go('playground'); } }, '▶ 플레이그라운드'),
-      helpBtn('editor'));
+      h('button', { class: 'vt-btn', tip: '현재 모델로 물리 시뮬레이션 (플레이그라운드)', onclick: () => { apply(true); go('playground'); } }, h('span', null, '▶'), h('small', null, '시뮬레이션')));
     const viewHost = h('div', { class: 'ved-view' });
     const hintEl = h('div', { class: 'ved-hint' });
 
