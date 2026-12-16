@@ -39,7 +39,7 @@ export class SimView {
   private statusEl: HTMLElement;
   private emptyEl: HTMLElement;
   private simDebt = 0;
-  private perturbState: { body: number; local: THREE.Vector3; target: THREE.Vector3; plane: THREE.Plane; prev: THREE.Vector3 | null } | null = null;
+  private perturbState: { body: number; local: THREE.Vector3; target: THREE.Vector3; plane: THREE.Plane; prev: THREE.Vector3 | null; mass?: number } | null = null;
   private firstFit = true;
 
   constructor(parent: HTMLElement, private cfg: SimViewOptions = {}) {
@@ -189,7 +189,7 @@ export class SimView {
     if (!ps) return;
     const p = this.grabWorld()!;
     const b = ps.body;
-    const mass = Math.max(1e-3, m.body_subtreemass[b]);
+    const mass = ps.mass ?? Math.max(1e-3, m.body_subtreemass[b]);
     const ts = this.opt.timestep;
     const v = ps.prev ? p.clone().sub(ps.prev).divideScalar(ts) : new THREE.Vector3();
     ps.prev = p.clone();
@@ -221,7 +221,15 @@ export class SimView {
             xm[b * 9 + 2] * rel.x + xm[b * 9 + 5] * rel.y + xm[b * 9 + 8] * rel.z,
           );
           const n = this.vp.camera.getWorldDirection(new THREE.Vector3());
-          this.perturbState = { body: b, local, target: hit.point.clone(), plane: new THREE.Plane().setFromNormalAndCoplanarPoint(n, hit.point), prev: null };
+          // 천·연체(flex)의 점 하나는 아주 가볍지만 천 전체와 묶여 있으므로 flex 전체 질량을 기준으로 힘을 준다
+          let mass: number | undefined;
+          if (hit.flexId !== undefined && this.model) {
+            const m = this.model, f = hit.flexId, va = m.flex_vertadr[f], vn = m.flex_vertnum[f];
+            mass = 0;
+            for (let k = 0; k < vn; k++) mass += m.body_mass[m.flex_vertbodyid[va + k]];
+            mass = Math.max(1e-3, mass);
+          }
+          this.perturbState = { body: b, local, target: hit.point.clone(), plane: new THREE.Plane().setFromNormalAndCoplanarPoint(n, hit.point), prev: null, mass };
           this.vp.controls.enabled = false;
           this.scene.select(b);
           this.onSelect?.(b);
