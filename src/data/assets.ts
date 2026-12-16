@@ -1151,14 +1151,14 @@ const cloth = scene({
   world: `
     <geom name="post_l" type="cylinder" fromto="-0.3 0.33 0 -0.3 0.33 1.26" size="0.015" rgba="0.4 0.4 0.45 1"/>
     <geom name="post_r" type="cylinder" fromto="0.3 0.33 0 0.3 0.33 1.26" size="0.015" rgba="0.4 0.4 0.45 1"/>
-    <body name="obstacle" pos="0 0 0.25">
+    <body name="obstacle" pos="0 0.33 0.25">
       <joint name="obstacle_lift" type="slide" axis="0 0 1" range="0 0.6" damping="50"/>
       <geom name="obstacle_ball" type="sphere" size="0.18" rgba="0.3 0.6 0.95 1" mass="2"/>
     </body>
     <flexcomp name="cloth" type="grid" count="10 10 1" spacing="0.065 0.065 0.065" pos="0 0.035 1.25" radius="0.008" mass="0.3" dim="2" rgba="0.9 0.35 0.4 1">
       <edge equality="true" damping="0.01"/>
       <contact selfcollide="none" condim="3" solref="0.01 1"/>
-      <pin id="90 99"/>
+      <pin id="9 99"/>
     </flexcomp>`,
   after: `
   <actuator>
@@ -2267,7 +2267,7 @@ export const BUILTIN_ASSETS: BuiltinAsset[] = [
   },
   {
     id: 'cloth-flex', name: '천 (flexcomp)', nameEn: 'Cloth (flexcomp)', category: 'physics',
-    description: '두 모서리가 고정된 10×10 flex 천이 공 위로 늘어집니다. lift_ball 슬라이더로 공을 들어 올려 천이 밀려 올라가는 모습을 보세요.',
+    description: '두 기둥 꼭대기에 위쪽 모서리를 건 10×10 flex 천이 커튼처럼 늘어집니다. lift_ball 슬라이더로 아래의 공을 들어 올려 천이 밀려 올라가는 모습을 보세요.',
     tags: ['천', 'cloth', 'flex', '연체'],
     features: ['flexcomp grid (dim=2)', 'edge equality', 'pin', 'flex contact', 'position actuator'],
     xml: cloth,
