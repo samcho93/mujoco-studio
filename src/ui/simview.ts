@@ -189,7 +189,8 @@ export class SimView {
     if (!ps) return;
     const p = this.grabWorld()!;
     const b = ps.body;
-    const mass = ps.mass ?? Math.max(1e-3, m.body_subtreemass[b]);
+    // MuJoCo simulate 와 같이: 잡은 바디가 속한 최상위 바디(root)의 서브트리 질량 기준 — 바퀴처럼 가벼운 부품을 잡아도 차량 전체가 끌린다
+    const mass = ps.mass ?? Math.max(1e-3, m.body_subtreemass[m.body_rootid[b]]);
     const ts = this.opt.timestep;
     const v = ps.prev ? p.clone().sub(ps.prev).divideScalar(ts) : new THREE.Vector3();
     ps.prev = p.clone();
