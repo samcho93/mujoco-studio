@@ -4,6 +4,9 @@ import { Viewport, disposeObject } from './viewport';
 import { GEOM, mj, MjModel, MjData, Names } from './mujoco';
 import { parseTracks, TrackVisual } from './tracks';
 import { SkinSet } from './skins';
+import { FlexSet } from './flexes';
+
+export interface PickHit { geomId: number; bodyId: number; point: THREE.Vector3; isPlane: boolean; flexId?: number }
 import { parsePrints, PrintLayer } from './prints';
 
 export interface ViewOptions {
@@ -52,6 +55,8 @@ export class MjScene {
   private textures: THREE.Texture[] = [];
   private tracks: TrackVisual[] = [];
   private skins: SkinSet | null = null;
+  private flexes: FlexSet | null = null;
+  private hlFlex = new Set<number>();
   /** 바닥 발자국 레이어 (<custom><text name="studio:prints">) */
   prints: PrintLayer | null = null;
   private trackHidden = new Set<number>();
@@ -307,6 +312,13 @@ export class MjScene {
         this.group.add(this.skins.group);
       } catch (e) { console.warn('skin', e); this.skins = null; }
     }
+    // 변형체 (<flex>/<flexcomp>): 천·케이블·연체
+    if ((m.nflex ?? 0) > 0) {
+      try {
+        this.flexes = new FlexSet(m, (matid, rgba) => this.material(-1, { matid, rgba }));
+        this.group.add(this.flexes.group);
+      } catch (e) { console.warn('flex', e); this.flexes = null; }
+    }
     // 바닥 발자국 (<custom><text name="studio:prints"> 선언)
     try {
       const ps = parsePrints(m);
@@ -407,6 +419,17 @@ export class MjScene {
       const op = o.transparent ? Math.min(base, 0.35) : base;
       mat.opacity = op; mat.transparent = op < 0.999; mat.depthWrite = op >= 0.999; mat.needsUpdate = true;
     });
+    this.flexes?.items.forEach((it) => {
+      const grp = this.flexes!.groupOf(it.id);
+      it.obj.visible = grp >= 0 && grp < 6 ? o.groups[grp] : true;
+      const mat = it.obj.material as THREE.MeshStandardMaterial;
+      if ((mat as any).isMeshStandardMaterial) {
+        mat.wireframe = o.wireframe;
+        const base = (mat as any).userData.baseOpacity ?? 1;
+        const op = o.transparent ? Math.min(base, 0.35) : base;
+        mat.opacity = op; mat.transparent = op < 0.999; mat.depthWrite = op >= 0.999; mat.needsUpdate = true;
+      }
+    });
     this.sites.forEach((s, i) => {
       const grp = this.siteGroup[i];
       s.visible = o.sites && (grp >= 0 && grp < 6 ? o.groups[grp] || grp <= 1 : true);
@@ -483,6 +506,7 @@ export class MjScene {
       }
     }
     this.skins?.update(d);
+    this.flexes?.update(d);
     this.prints?.update(d);
     if (this.tracks.length) {
       const xp = d.xpos, xm = d.xmat;
@@ -555,13 +579,15 @@ export class MjScene {
     if (o) for (const tv of this.tracks) if (o.bodies.has(tv.spec.body)) { tv.group.matrix.premultiply(o.mtx); tv.group.matrixWorldNeedsUpdate = true; }
   }
   private hlBodies = new Set<number>();
-  setHighlight(geoms: Iterable<number> | null, bodies: Iterable<number> = []) {
+  setHighlight(geoms: Iterable<number> | null, bodies: Iterable<number> = [], flexes: Iterable<number> = []) {
+    this.hlFlex = new Set(flexes);
     this.hlGeoms = geoms ? new Set(geoms) : null;
     this.hlBodies = new Set(bodies);
     this.hlVer++;
   }
   /** Expand `box` by the non-geom visuals (skin parts, tracks) of the highlighted bodies. */
   expandByHighlightedExtras(box: THREE.Box3) {
+    if (this.flexes) for (const it of this.flexes.items) if (this.hlFlex.has(it.id)) { it.obj.geometry.computeBoundingBox(); box.union(it.obj.geometry.boundingBox!); }
     if (!this.hlBodies.size) return box;
     if (this.skins) this.skins.meshes.forEach((_m, i) => this.skins!.boxFor(i, this.hlBodies, box));
     for (const tv of this.tracks) if (this.hlBodies.has(tv.spec.body)) { tv.group.updateMatrixWorld(true); box.expandByObject(tv.group); }
@@ -586,13 +612,15 @@ export class MjScene {
     });
     if (this.skins) this.skins.meshes.forEach((m, i) => tint(m, this.hlBodies.has(this.skins!.mainBody(i))));
     for (const tv of this.tracks) tint(tv.group, this.hlBodies.has(tv.spec.body));
+    if (this.flexes) for (const it of this.flexes.items) tint(it.obj, this.hlFlex.has(it.id));
   }
 
-  pick(ev: { clientX: number; clientY: number }) {
+  pick(ev: { clientX: number; clientY: number }): PickHit | null {
     const objs: THREE.Object3D[] = this.geoms.filter((g): g is THREE.Object3D => !!g && g.visible);
     const skinMeshes = this.skins && this.skins.group.visible ? this.skins.meshes.filter((m) => m.visible) : [];
     for (const m of skinMeshes) { m.geometry.computeBoundingSphere(); m.geometry.computeBoundingBox(); objs.push(m); }
     for (const tv of this.tracks) if (tv.group.visible) objs.push(...tv.group.children);
+    if (this.flexes) for (const it of this.flexes.items) if (it.obj.visible && it.obj instanceof THREE.Mesh) objs.push(it.obj);
     const hits = this.vp.raycast(ev, objs);
     if (!hits.length) return null;
     const h = hits[0];
@@ -601,6 +629,10 @@ export class MjScene {
       const v = h.face ? h.face.a : -1;
       const body = v >= 0 ? this.skins!.bodyAtVertex(ud.skinId, v) : -1;
       return { geomId: -1, bodyId: body >= 0 ? body : this.skins!.mainBody(ud.skinId), point: h.point.clone(), isPlane: false };
+    }
+    if (ud.flexId !== undefined) {
+      const v = h.face ? h.face.a : 0;
+      return { geomId: -1, bodyId: this.flexes!.bodyAt(ud.flexId, v), flexId: ud.flexId as number, point: h.point.clone(), isPlane: false };
     }
     const tv = this.tracks.find((t) => t.group.children.includes(h.object));
     if (tv) return { geomId: -1, bodyId: tv.spec.body, point: h.point.clone(), isPlane: false };
@@ -622,6 +654,7 @@ export class MjScene {
     disposeObject(this.group);
     for (const t of this.textures) t.dispose();
     this.skins?.dispose();
+    this.flexes?.dispose();
     this.prints?.dispose();
   }
 }

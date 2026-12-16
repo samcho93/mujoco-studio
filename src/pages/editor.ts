@@ -192,7 +192,8 @@ export const editorPage: Page = {
       if (!hit) { select(null, '3d'); return; }
       const wantBody = (pickUnit === 'body') !== ev.altKey;
       let nd: XNode | null = null;
-      if (wantBody && hit.bodyId > 0) nd = bodyNode[hit.bodyId] ?? null;
+      if (hit.flexId !== undefined) nd = flexNode(hit.flexId);
+      if (!nd && wantBody && hit.bodyId > 0) nd = bodyNode[hit.bodyId] ?? null;
       if (!nd) nd = geomNode[hit.geomId] ?? null;
       if (!nd && hit.bodyId > 0) nd = bodyNode[hit.bodyId] ?? null;
       if (!nd) toast(mapped ? '이 요소는 include/replicate 등으로 생성되어 소스 위치를 찾을 수 없습니다' : '메인 XML 파일을 열어야 3D ↔ XML 연결이 동작합니다', 'info', 2200);
@@ -303,11 +304,31 @@ export const editorPage: Page = {
     const byPath = (p: number[], tag: string) => { let c = doc.root; for (const i of p) { c = c?.children[i] ?? null; if (!c) return null; } return c && c.tag === tag ? c : null; };
 
     // ------------------------------------------------------------ selection
+    /** <flex>/<flexcomp> 요소 ↔ 컴파일된 flex id (이름으로 연결) */
+    function flexNames(): string[] {
+      const m = view.model;
+      if (!m || !(m.nflex > 0)) return [];
+      const nm = new Names(m);
+      return Array.from({ length: m.nflex }, (_, f) => nm.at(m.name_flexadr[f]));
+    }
+    function flexesFor(nd: XNode): number[] {
+      if (nd.tag !== 'flexcomp' && nd.tag !== 'flex') return [];
+      const n = attr(nd, 'name');
+      return n ? flexNames().flatMap((fn, f) => (fn === n ? [f] : [])) : [];
+    }
+    function flexNode(f: number): XNode | null {
+      const n = flexNames()[f];
+      if (!n || !doc.root) return null;
+      let found: XNode | null = null;
+      const walk = (x: XNode) => { if (found) return; if ((x.tag === 'flexcomp' || x.tag === 'flex') && attr(x, 'name') === n) { found = x; return; } x.children.forEach(walk); };
+      walk(doc.root);
+      return found;
+    }
     function select(nd: XNode | null, source: '3d' | 'tree' | 'code' | 'edit' | 'refresh') {
       sel = nd;
       ed.highlight(nd ? { start: nd.start, end: nd.end, tagEnd: nd.tagEnd } : null, source !== 'code' && source !== 'refresh');
       const geoms = nd ? geomsFor(nd) : [];
-      view.scene?.setHighlight(geoms, nd ? bodiesFor(nd) : []);
+      view.scene?.setHighlight(geoms, nd ? bodiesFor(nd) : [], nd ? flexesFor(nd) : []);
       selVer++;
       view.scene?.select(-1);
       markOutline(source !== 'tree');
