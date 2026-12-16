@@ -1,0 +1,71 @@
+/* ---------- visual MJCF editor ---------- */
+.ce-hl { position: absolute; left: 0; right: 0; top: 0; height: 0; background: #ffb02e14; border-left: 3px solid #ffb02e; pointer-events: none; display: none; }
+.ce-hl.tag { background: #ffb02e2e; border-left-color: transparent; }
+.ce-gutter .hl { color: #ffcf7a; background: #ffb02e22; }
+.ved-layout { display: flex; height: 100%; min-height: 0; }
+.ved-left { flex: none; width: 250px; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg2); min-height: 0; }
+.ved-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); padding: 4px 6px 0; background: var(--bg2); flex: none; }
+.ved-pane { flex: 1; overflow: auto; min-height: 0; }
+.ved-tree { padding: 4px 0 20px; font-size: 12.5px; user-select: none; }
+.tw-row { display: flex; align-items: center; gap: 4px; height: 23px; padding-right: 6px; cursor: pointer; white-space: nowrap; border-left: 2px solid transparent; }
+.tw-row:hover { background: var(--bg3); }
+.tw-row.sel { background: #26406e; border-left-color: #ffb02e; }
+.tw-row.drop { outline: 1px dashed var(--accent); background: #1d2f52; }
+.tw-caret { width: 12px; flex: none; color: var(--muted); font-size: 10px; text-align: center; }
+.tw-ic { width: 18px; flex: none; text-align: center; font-size: 12px; }
+.tw-tag { color: #8fb6ff; font-family: var(--mono); font-size: 11.5px; }
+.tw-name { color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
+.tw-sub { color: var(--muted); font-size: 11px; }
+.ved-center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ved-toolbar { display: flex; align-items: center; gap: 2px; padding: 4px 6px; border-bottom: 1px solid var(--line); background: var(--bg2); flex-wrap: wrap; flex: none; }
+.vt-btn { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; min-width: 40px; height: 40px; padding: 2px 4px; background: transparent; border: 1px solid transparent; border-radius: 7px; color: var(--fg2); cursor: pointer; font: inherit; }
+.vt-btn span { font-size: 16px; line-height: 18px; }
+.vt-btn small { font-size: 10.5px; line-height: 13px; }
+.vt-btn:hover { background: var(--bg4); color: #fff; }
+.vt-btn.on { background: #26406e; border-color: #3d63a8; color: #fff; }
+.vt-btn.accent { color: #9cd0ff; }
+.vt-btn[disabled] { opacity: .35; pointer-events: none; }
+.vt-sep { width: 1px; height: 28px; background: var(--line); margin: 0 4px; }
+.ved-menu-wrap { position: relative; }
+.ved-menu { position: absolute; top: 44px; left: 0; z-index: 50; width: 240px; background: var(--bg3); border: 1px solid var(--line2); border-radius: 9px; padding: 6px; box-shadow: 0 10px 30px #0008; }
+.ved-menu-head { font-size: 11.5px; color: #ffcf7a; padding: 2px 6px 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; font-family: var(--mono); }
+.ved-menu-group { font-size: 11px; color: var(--muted); padding: 6px 6px 2px; }
+.ved-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: none; color: var(--fg); padding: 5px 8px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 12.5px; }
+.ved-menu-item:hover { background: var(--accent2); }
+.ved-menu-item span { width: 18px; text-align: center; }
+.ved-view-wrap { flex: 1; position: relative; min-height: 0; }
+.ved-view { position: absolute; inset: 0; }
+.ved-hint { position: absolute; left: 8px; bottom: 8px; right: 8px; pointer-events: none; font-size: 12px; color: #dfe6f0; text-shadow: 0 1px 2px #000; font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ved-split-v { flex: none; width: 5px; cursor: col-resize; background: var(--line); }
+.ved-split-v:hover, .ved-split-h:hover { background: var(--accent); }
+.ved-split-h { flex: none; height: 5px; cursor: row-resize; background: var(--line); }
+.ved-right { flex: none; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.ved-top { flex: 1; min-height: 120px; display: flex; flex-direction: column; }
+.ved-top-body { flex: 1; overflow: auto; min-height: 0; }
+.ved-code { flex: 1.25; min-height: 160px; display: flex; flex-direction: column; padding: 6px; gap: 6px; }
+.ved-code .ed-toolbar .input.small, .ved-insp .input.small { height: 26px; padding: 2px 6px; font-size: 12px; }
+.ved-insp { padding: 8px 10px 24px; font-size: 12.5px; }
+.ved-empty { text-align: center; color: var(--fg2); padding: 18px 10px; }
+.ved-empty .big { font-size: 34px; }
+.ved-empty ul { text-align: left; padding-left: 18px; }
+.ved-crumbs { font-size: 11.5px; color: var(--muted); margin-bottom: 4px; display: flex; flex-wrap: wrap; gap: 2px; }
+.ved-crumbs a { cursor: pointer; color: #8fb6ff; }
+.ved-crumbs a::after { content: ' ›'; color: var(--muted); }
+.ved-head { display: flex; align-items: center; gap: 8px; }
+.ved-tag { font-family: var(--mono); font-size: 14px; color: #ffcf7a; font-weight: 600; }
+.ved-desc { margin: 4px 0 8px; }
+.ved-sec { border-top: 1px solid var(--line); padding: 6px 0 8px; }
+.ved-sec-h { font-weight: 650; font-size: 12px; color: var(--fg2); margin-bottom: 6px; }
+.ved-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.ved-row > label { width: 44px; flex: none; color: var(--fg2); font-size: 12px; }
+.ved-row.vec { gap: 4px; }
+.ved-num { flex: 1; display: flex; align-items: center; min-width: 0; background: #0d1117; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.ved-num .input.num { border: none; background: transparent; width: 100%; min-width: 0; height: 24px; padding: 0 4px; }
+.ved-scrub { flex: none; min-width: 20px; padding: 0 5px; font-size: 11px; color: #ffb02e; cursor: ew-resize; user-select: none; border-right: 1px solid var(--line); line-height: 24px; text-align: center; }
+.ved-scrub:hover { background: #ffb02e22; }
+.ved-color { width: 34px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer; }
+.ved-alpha { flex: 1; }
+.ved-attrs { display: grid; gap: 3px; margin-bottom: 6px; }
+.ved-attr { display: grid; grid-template-columns: 92px 1fr 22px; align-items: center; gap: 4px; }
+.ved-attr label { font-family: var(--mono); font-size: 11.5px; color: #8fb6ff; overflow: hidden; text-overflow: ellipsis; }
+.ved-attr .input { width: 100%; min-width: 0; font-family: var(--mono); }

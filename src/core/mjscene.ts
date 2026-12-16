@@ -453,6 +453,12 @@ export class MjScene {
       const o = this.geoms[g];
       if (o) setPose(o, gx, g * 3, gm, g * 9);
     }
+    if (this.poseOverride) {
+      for (const [g, mtx] of this.poseOverride) {
+        const o = this.geoms[g];
+        if (o) { o.matrix.multiplyMatrices(mtx, o.matrix); o.matrixWorldNeedsUpdate = true; }
+      }
+    }
     if (this.opts.sites) {
       const sx = d.site_xpos, sm = d.site_xmat;
       for (let s = 0; s < this.sites.length; s++) setPose(this.sites[s], sx, s * 3, sm, s * 9);
@@ -529,15 +535,25 @@ export class MjScene {
   select(bodyId: number) {
     this.selectedBody = bodyId;
   }
+  /** Editor: world-space transform applied on top of the simulated pose of some geoms (live gizmo preview). */
+  poseOverride: Map<number, THREE.Matrix4> | null = null;
+  /** Editor: explicit set of highlighted geoms (overrides body selection highlight). */
+  private hlGeoms: Set<number> | null = null;
+  private hlVer = 0;
+  setHighlight(geoms: Iterable<number> | null) {
+    this.hlGeoms = geoms ? new Set(geoms) : null;
+    this.hlVer++;
+  }
   get selected() { return this.selectedBody; }
   private lastHl = -2;
   private highlight() {
-    if (this.lastHl === this.selectedBody) return;
-    this.lastHl = this.selectedBody;
+    const key = this.selectedBody * 100000 + this.hlVer;
+    if (this.lastHl === key) return;
+    this.lastHl = key;
     for (const g of this.geoms) {
       if (!g) continue;
       const mat = (g as THREE.Mesh).material as THREE.MeshStandardMaterial;
-      const on = g.userData.bodyId === this.selectedBody && this.selectedBody > 0;
+      const on = this.hlGeoms ? this.hlGeoms.has(g.userData.geomId) : g.userData.bodyId === this.selectedBody && this.selectedBody > 0;
       mat.emissive.set(on ? 0x2c5cff : 0x000000);
       mat.emissiveIntensity = on ? 0.55 : 0;
     }

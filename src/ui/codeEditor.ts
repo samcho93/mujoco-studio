@@ -9,6 +9,9 @@ export class CodeEditor {
   private pre: HTMLElement;
   private gutter: HTMLElement;
   private errLine = -1;
+  private hl: HTMLElement;
+  private hlTag: HTMLElement;
+  private hlLines: [number, number, number] | null = null; // first, last, last line of start tag
   onChange?: (v: string) => void;
   onSave?: () => void;
   onCursor?: () => void;
@@ -20,7 +23,9 @@ export class CodeEditor {
     this.pre = h('pre', { class: 'ce-pre', 'aria-hidden': 'true' });
     this.ta = h('textarea', { class: 'ce-ta', spellcheck: false, autocapitalize: 'off', autocomplete: 'off', wrap: 'off' }) as HTMLTextAreaElement;
     this.ta.value = value;
-    const scroller = h('div', { class: 'ce-scroll' }, this.pre, this.ta);
+    this.hl = h('div', { class: 'ce-hl' });
+    this.hlTag = h('div', { class: 'ce-hl tag' });
+    const scroller = h('div', { class: 'ce-scroll' }, this.hl, this.hlTag, this.pre, this.ta);
     this.el = h('div', { class: 'code-editor' }, this.gutter, scroller);
     parent.appendChild(this.el);
     this.ta.addEventListener('input', () => { this.render(); this.onChange?.(this.ta.value); });
@@ -35,6 +40,46 @@ export class CodeEditor {
   set value(v: string) { if (v !== this.ta.value) { this.ta.value = v; this.render(); } }
 
   setError(line: number) { this.errLine = line; this.renderGutter(); }
+
+  get cursor() { return this.ta.selectionStart; }
+  /** Replace the whole text but keep scroll position and (clamped) caret. */
+  replaceKeep(v: string) {
+    if (v === this.ta.value) return;
+    const st = this.ta.scrollTop, sl = this.ta.scrollLeft, c = this.ta.selectionStart;
+    this.ta.value = v;
+    this.ta.setSelectionRange(Math.min(c, v.length), Math.min(c, v.length));
+    this.render();
+    this.ta.scrollTop = st; this.ta.scrollLeft = sl;
+    this.sync();
+  }
+
+  private lineOf(off: number) { let n = 1; const v = this.ta.value; for (let i = v.indexOf('\n'); i >= 0 && i < off; i = v.indexOf('\n', i + 1)) n++; return n; }
+  /** Highlight the source range [start,end) (an element); tagEnd marks the end of its start tag. */
+  highlight(range: { start: number; end: number; tagEnd: number } | null, reveal = false) {
+    if (!range) { this.hlLines = null; this.placeHl(); this.renderGutter(); return; }
+    const a = this.lineOf(range.start), b = this.lineOf(Math.max(range.start, range.end - 1)), t = this.lineOf(Math.max(range.start, range.tagEnd - 1));
+    this.hlLines = [a, b, t];
+    this.placeHl();
+    this.renderGutter();
+    if (reveal) this.reveal(a, b);
+  }
+  private reveal(a: number, b: number) {
+    const lh = 19, top = (a - 1) * lh, bot = b * lh + 12, vh = this.ta.clientHeight;
+    const st = this.ta.scrollTop;
+    if (top >= st + 4 && bot <= st + vh - 4) return;
+    this.ta.scrollTop = Math.max(0, (bot - top < vh * 0.8) ? top - (vh - (bot - top)) / 2 : top - 30);
+    this.sync();
+  }
+  private placeHl() {
+    const L = this.hlLines;
+    this.hl.style.display = this.hlTag.style.display = L ? '' : 'none';
+    if (!L) return;
+    const lh = 19, pad = 6;
+    this.hl.style.top = `${pad + (L[0] - 1) * lh}px`;
+    this.hl.style.height = `${(L[1] - L[0] + 1) * lh}px`;
+    this.hlTag.style.top = `${pad + (L[0] - 1) * lh}px`;
+    this.hlTag.style.height = `${(L[2] - L[0] + 1) * lh}px`;
+  }
 
   private key(e: KeyboardEvent) {
     const ta = this.ta;
@@ -117,18 +162,21 @@ export class CodeEditor {
   private render() {
     const v = this.ta.value;
     this.pre.innerHTML = (this.lang === 'xml' ? highlightXML(v) : escapeHtml(v)) + '\n';
+    if (this.hlLines && this.hlLines[1] > v.split('\n').length) this.hlLines = null;
     this.renderGutter();
     this.sync();
   }
   private renderGutter() {
     const n = this.ta.value.split('\n').length;
     let s = '';
-    for (let i = 1; i <= n; i++) s += i === this.errLine ? `<div class="err">${i}</div>` : `<div>${i}</div>`;
+    const L = this.hlLines;
+    for (let i = 1; i <= n; i++) s += i === this.errLine ? `<div class="err">${i}</div>` : L && i >= L[0] && i <= L[1] ? `<div class="hl">${i}</div>` : `<div>${i}</div>`;
     this.gutter.innerHTML = s;
   }
   private sync() {
     this.pre.style.transform = `translate(${-this.ta.scrollLeft}px, ${-this.ta.scrollTop}px)`;
     this.gutter.style.transform = `translateY(${-this.ta.scrollTop}px)`;
+    this.hl.style.transform = this.hlTag.style.transform = `translateY(${-this.ta.scrollTop}px)`;
   }
 }
 

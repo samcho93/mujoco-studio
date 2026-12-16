@@ -11,6 +11,8 @@ export interface SimViewOptions {
   toolbar?: boolean;
   helpId?: string;
   compactToolbar?: boolean;
+  /** Start from qpos0 (design pose) instead of keyframe 0. */
+  noKeyframe?: boolean;
 }
 
 const savedOpts: ViewOptions = (() => {
@@ -28,6 +30,8 @@ export class SimView {
   speed = 1;
   opts: ViewOptions = savedOpts;
   onSelect?: (bodyId: number) => void;
+  /** If set, replaces the default click-to-select-body behaviour. */
+  onPick?: (hit: ReturnType<MjScene['pick']>, ev: PointerEvent) => void;
   beforeStep = new Set<(m: MjModel, d: MjData) => void>();
   afterStep = new Set<(m: MjModel, d: MjData) => void>();
   onFrame = new Set<() => void>();
@@ -59,7 +63,7 @@ export class SimView {
     const M = mj();
     this.data = new M.MjData(model);
     this.opt = model.opt;
-    if (model.nkey > 0) {
+    if (model.nkey > 0 && !this.cfg.noKeyframe) {
       try { M.mj_resetDataKeyframe(model, this.data, 0); } catch { /* ignore */ }
     }
     M.mj_forward(model, this.data);
@@ -85,7 +89,7 @@ export class SimView {
   reset() {
     if (!this.model || !this.data) return;
     const M = mj();
-    if (this.model.nkey > 0) M.mj_resetDataKeyframe(this.model, this.data, 0);
+    if (this.model.nkey > 0 && !this.cfg.noKeyframe) M.mj_resetDataKeyframe(this.model, this.data, 0);
     else M.mj_resetData(this.model, this.data);
     M.mj_forward(this.model, this.data);
     this.scene?.update(this.data);
@@ -244,6 +248,7 @@ export class SimView {
       }
       if (downPos && e.button === 0 && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) < 4 && this.scene) {
         const hit = this.scene.pick(e);
+        if (this.onPick) { this.onPick(hit, e); downPos = null; return; }
         const b = hit && !hit.isPlane ? hit.bodyId : -1;
         this.scene.select(b);
         this.onSelect?.(b);
