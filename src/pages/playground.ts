@@ -381,57 +381,58 @@ function control(model, data, t) {
 }`,
   },
   land_tortoise: {
-    label: '육지거북: 걷기 (키보드·데모)',
-    code: `// 에셋 라이브러리의 "육지거북 로봇 (해부학 관절)"용 4족 보행 컨트롤러 (액추에이터 27개)
-// 걸음: 측면순서(lateral sequence) — 왼뒤 → 왼앞 → 오른뒤 → 오른앞, 한 번에 한 다리만 들고 세 다리로 지탱.
-// 왼쪽 다리를 들 때는 몸을 오른쪽으로, 오른쪽 다리를 들 때는 왼쪽으로 옮겨(팔꿈치·무릎을 좌우 반대로 굽혀)
-// 무게중심을 땅에 닿은 세 발의 삼각형 안에 둡니다. 이게 없으면 다리를 든 쪽으로 몸이 기울어 발이 끌립니다.
+    label: '육지거북: 대각 보행 (키보드·데모)',
+    code: `// 에셋 라이브러리의 "육지거북 로봇 (대각 연동)"용 보행 컨트롤러 (액추에이터 19개)
+// 이 모델은 앞다리 sh_pro 하나가 같은 쪽 견대 yaw와 대각선 반대편 뒷다리 hip_pro를 equality로 함께 움직입니다
+// (FL↔HR, FR↔HL). 그래서 대각선 두 다리를 한 쌍으로 함께 들고 내리는 대각 보행을 하고, 두 쌍은 반 주기 어긋납니다.
+//   · 두 다리로 설 때는 무게중심이 남은 두 발을 잇는 대각선 위에 있어야 넘어지지 않습니다.
+//     그래서 앞왼+뒤오른을 드는 동안 몸을 오른쪽으로, 앞오른+뒤왼을 드는 동안 왼쪽으로 옮깁니다
+//     (팔꿈치·무릎을 좌우 반대로 굽혔다 폄). 이게 없으면 들린 앞발 쪽으로 몸이 기울어 발이 끌립니다.
+//   · 좌우 보폭을 따로 줄 수 없으므로(쌍마다 변수 하나) 회전은 디딤 동안 앞발과 뒷발을 좌우 반대로 밀어서 합니다.
+//   · 직진할 때는 출발할 때의 방향을 기억해 몸통 방향(yaw)이 틀어지면 회전 동작으로 바로잡습니다.
 //
-// 조종 (3D 뷰를 한 번 클릭한 뒤):  W / S 전진 / 후진,  A / D 왼쪽 / 오른쪽으로 돌기,
-//                                  E 고개 숙여 풀 뜯기,  Q 목 움츠리기  (키를 놓으면 멈춤)
-// 키를 한 번도 누르지 않으면 자동 데모(전진 → 왼쪽으로 돌기 → 전진 → 풀 뜯기 → 후진 → 두리번)를 반복합니다.
+// 조종 (3D 뷰를 한 번 클릭한 뒤):  W / S 전진 / 후진,  A / D 왼쪽 / 오른쪽으로 돌기,  E 고개 숙여 풀 뜯기,  Q 고개 들기
+// 키를 한 번도 누르지 않으면 자동 데모(전진 → 왼쪽으로 돌기 → 전진 → 풀 뜯기 → 후진 → 오른쪽으로 돌기)를 반복합니다.
 
 // ---- 걸음 설정 ----
-const PERIOD = 2.4;   // 한 걸음 주기(s): 네 다리가 한 번씩 드는 시간
-const SWING = 0.25;   // 주기 중 한 다리가 공중에 있는 비율 (0.25 = 늘 세 다리 지탱)
-const OFFSET = { hl: 0, fl: 0.75, hr: 0.5, fr: 0.25 }; // 왼뒤(0) → 왼앞(¼) → 오른뒤(½) → 오른앞(¾) 순서로 듦
-const SWAY_LEAD = 0.05; // 몸 옮기기를 다리 들기보다 얼마나 먼저 시작할지 (주기 비율)
+const PERIOD = 1.2;   // 한 걸음 주기(s): 두 대각쌍이 한 번씩 드는 시간
+const SWING = 0.45;   // 주기 중 한 쌍이 공중에 있는 비율 (0.5 미만 → 쌍이 바뀔 때 잠깐 네 발 지탱)
 const G = {
-  frontYaw: 0.32,  // 앞다리 견대 yaw 보폭(rad) — 발 앞뒤
-  frontPro: 0.18,  // 앞다리 어깨 protraction 보폭(rad)
-  frontLift: 0.39, // 앞다리 어깨 거상(들기)
-  elbowLift: 0.30, // 들 때 팔꿈치 굽힘(발을 더 높이)
-  hindPro: 0.50,   // 뒷다리 고관절 protraction 보폭(rad)
-  hindLift: 0.37,  // 뒷다리 고관절 거상(들기)
-  kneeLift: 0.30,  // 들 때 무릎 굽힘
-  sway: 0.30,      // 몸 좌우 옮기기: 팔꿈치·무릎 굽힘 진폭(rad)
+  proCenter: 0.44,  // 앞다리 sh_pro 중심 (연동 유효 범위 0.20..0.68 rad의 가운데)
+  pro: 0.22,        // sh_pro 보폭 진폭 → 견대 yaw ×1.42, 대각 뒷다리 hip_pro ×1.7 이 따라 움직임
+  frontLift: 0.39,  // 앞다리 어깨 거상(들기)
+  hindLift: 0.37,   // 뒷다리 고관절 거상(들기)
+  flexFwd: 0.45,    // 전진할 때 들면서 팔꿈치·무릎을 굽힘 (발을 높이 들어 앞으로 끌어당김)
+  flexBack: 0.0,    // 후진할 때는 굽히지 않음
+  sway: 0.50,       // 몸 좌우 옮기기: 팔꿈치·무릎을 좌우 반대로 굽히는 진폭(rad)
+  swayLead: 0.10,   // 몸 옮기기 타이밍 (주기 비율) — 전진·회전
+  swayLeadBack: -0.25, // 후진할 때의 몸 옮기기 타이밍
+  turnFront: -0.30, // 회전: 디딤 동안 앞발 좌우 밀기 (팔꿈치)
+  turnHind: 0.30,   // 회전: 디딤 동안 뒷발 좌우 밀기 (무릎), 앞발과 반대 방향
+  heading: 1.5,     // 직진 방향 유지 게인 (방향 오차 rad → 회전 명령)
 };
-const SMOOTH = 1.2;  // 속도·회전 명령이 바뀔 때 따라가는 시간 상수(s)
+const SMOOTH = 1.0;  // 속도·회전 명령이 바뀔 때 따라가는 시간 상수(s)
 
 // ---- 액추에이터 번호 (모델의 <actuator> 순서) ----
-// 앞다리 +0 girdle_yaw, +1 sh_pro, +2 sh_elev, +3 sh_rot, +4 elbow, +5 fore_rot   (fl 0, fr 6)
-// 12 = pelvis_yaw,  뒷다리 +0 hip_pro, +1 hip_elev, +2 hip_rot, +3 knee            (hl 13, hr 17)
-// 목·머리 21 neck_yaw, 22 neck1_pitch, 23 neck2_pitch, 24 neck3_pitch, 25 head_yaw, 26 head_pitch (+ = 위로)
-const LEG = { fl: [0, 1, 'front'], fr: [6, -1, 'front'], hl: [13, 1, 'hind'], hr: [17, -1, 'hind'] }; // [시작 번호, 좌(+1)/우(-1), 종류]
+//  0 fl_sh_pro  1 fl_sh_elev  2 fl_sh_rot  3 fl_elbow  4 fl_fore_rot
+//  5 fr_sh_pro  6 fr_sh_elev  7 fr_sh_rot  8 fr_elbow  9 fr_fore_rot
+// 10 pelvis_yaw 11 hl_hip_elev 12 hl_hip_rot 13 hl_knee 14 hr_hip_elev 15 hr_hip_rot 16 hr_knee
+// 17 neck_yaw  18 neck_pitch (+ = 고개 듦)
+// 대각쌍: [앞다리 첫 번호, 앞다리 좌(+1)/우(-1), 뒷다리 첫 번호, 뒷다리 좌/우, 위상]
+const PAIRS = [[0, 1, 14, -1, 0.0],   // A = 앞왼 + 뒤오른
+               [5, -1, 11, 1, 0.5]];  // B = 앞오른 + 뒤왼
 // 서 있는 자세 = keyframe "stand"의 관절값
-const STAND = [0.0077, 0.5004, -0.1330, 0.1126, 1.5945, -0.0676,
-               0.0077, 0.5004, -0.1330, 0.1126, 1.5945, -0.0676,
+const STAND = [0.4729, -0.1427, 0.1237, 1.6008, -0.0742,
+               0.4729, -0.1427, 0.1237, 1.6008, -0.0742,
                0.0,
-               -0.1765, -0.0234, 0.0587, 1.6246,
-               -0.1765, -0.0234, 0.0587, 1.6246,
-               0, 0.1902, -0.3002, 0.1414, 0, -0.1239];
-// 목 자세 [neck_yaw, neck1, neck2, neck3, head_yaw, head_pitch]
-const NECK = {
-  stand: STAND.slice(21),
-  graze: [0, -0.43, 0.3, -0.5, 0, -0.6],   // 고개를 땅까지 숙임 (부리가 바닥에 닿음)
-  tuck: [0, 0.8, -1.9, 1.04, 0, 0.6],      // 목을 S자로 접어 머리를 등껍질 쪽으로
-  up: [0, 0.5, -0.3, 0.0, 0, 0.2],         // 고개를 들어 위를 봄
-};
+               -0.0236, 0.0611, 1.6247,
+               -0.0236, 0.0611, 1.6247,
+               0.0, 0.0];
 
 // ---- 키보드 ----
-const keys = window.__ltKeys || (window.__ltKeys = {});
-if (!window.__ltKeysOn) {
-  window.__ltKeysOn = true;
+const keys = window.__ldKeys || (window.__ldKeys = {});
+if (!window.__ldKeysOn) {
+  window.__ldKeysOn = true;
   const ok = (e) => !(e.target.closest && e.target.closest('input, textarea, select, [contenteditable], .cm-editor'));
   window.addEventListener('keydown', (e) => { if (ok(e)) { keys[e.key.toLowerCase()] = true; keys.used = true; } });
   window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
@@ -440,15 +441,17 @@ if (!window.__ltKeysOn) {
 
 // ---- 자동 데모 순서표: [시간(s), 전진(-1..1), 회전(+ 왼쪽, -1..1), 목 동작, 이름] ----
 const PLAN = [
-  [14, 1, 0, 'walk', '전진'],
+  [12, 1, 0, 'walk', '전진'],
   [10, 0, 1, 'walk', '왼쪽으로 돌기'],
   [10, 1, 0, 'walk', '전진'],
   [6, 0, 0, 'graze', '풀 뜯기'],
-  [8, -1, 0, 'walk', '후진'],
-  [6, 0, 0, 'look', '두리번'],
+  [10, -1, 0, 'walk', '후진'],
+  [10, 0, -1, 'walk', '오른쪽으로 돌기'],
 ];
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const yawOf = (q) => Math.atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] * q[5] + q[6] * q[6])); // qpos[3..6] 쿼터니언
 function phase(u) {                 // u(0..1) → [앞뒤 -1..1, 들기 0..1]
   u = ((u % 1) + 1) % 1;
   if (u < SWING) { const s = u / SWING; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; } // 공중: 뒤→앞으로 들어 옮김
@@ -460,22 +463,16 @@ function planAt(t) {
   for (const p of PLAN) { if (tt < p[0]) return p; tt -= p[0]; }
   return PLAN[0];
 }
-// 목 목표 자세: 걸을 때는 도는 쪽을 보고 걸음에 맞춰 살짝 끄덕임
-function neckTarget(mode, t, w) {
-  if (mode === 'graze') { const n = NECK.graze.slice(); n[5] += 0.25 * Math.max(0, Math.sin(2 * Math.PI * t / 1.2)); return n; } // 오물오물
-  if (mode === 'tuck') return NECK.tuck;
-  if (mode === 'look') { const n = NECK.up.slice(); n[0] = 0.6 * Math.sin(2 * Math.PI * t / 5); n[4] = 0.4 * Math.sin(2 * Math.PI * t / 5 + 0.6); return n; }
-  const n = NECK.stand.slice();
-  n[0] = clamp(0.5 * w + 0.15 * Math.sin(2 * Math.PI * t / 7), -0.6, 0.6);   // 목: 도는 쪽 + 천천히 두리번
-  n[4] = clamp(0.3 * w, -0.5, 0.5);                                          // 머리도 같은 쪽으로
-  n[5] += 0.06 * Math.sin(4 * Math.PI * t / PERIOD);                         // 걸음마다 끄덕
-  return n;
+function neckTarget(mode, t, w) {   // [neck_yaw, neck_pitch]
+  if (mode === 'graze') return [0.15 * Math.sin(2 * Math.PI * t / 3), -0.52 + 0.12 * Math.max(0, Math.sin(2 * Math.PI * t / 1.2))]; // 고개 숙여 오물오물
+  if (mode === 'up') return [0.5 * Math.sin(2 * Math.PI * t / 5), 0.45];                                                            // 고개 들고 두리번
+  return [clamp(0.5 * w + 0.15 * Math.sin(2 * Math.PI * t / 7), -0.6, 0.6), 0.05 * Math.sin(4 * Math.PI * t / PERIOD)];            // 도는 쪽을 보고 끄덕
 }
 
-let v = 0, w = 0, last = 0, shown = '', neck = NECK.stand.slice();
+let v = 0, w = 0, last = 0, shown = '', neck = [0, 0], hold = 0, cmdKey = '';
 function control(model, data, t) {
-  if (model.nu !== 27) return;      // 이 육지거북 모델(액추에이터 27개)이 아니면 아무것도 하지 않음
-  if (t < last) { v = 0; w = 0; shown = ''; neck = NECK.stand.slice(); }   // 리셋됨
+  if (model.nu !== 19) return;      // 이 육지거북(대각 연동, 액추에이터 19개) 모델이 아니면 아무것도 하지 않음
+  if (t < last) { v = 0; w = 0; shown = ''; neck = [0, 0]; cmdKey = ''; }   // 리셋됨
   const dt = Math.max(0, t - last); last = t;
 
   // 목표 명령: 키보드 또는 자동 데모 (처음 1초는 서서 자세 잡기)
@@ -483,8 +480,8 @@ function control(model, data, t) {
   if (keys.used) {
     tv = (keys.w ? 1 : 0) - (keys.s ? 1 : 0);
     tw = (keys.a ? 1 : 0) - (keys.d ? 1 : 0);
-    mode = keys.q ? 'tuck' : keys.e ? 'graze' : 'walk';
-    if (mode !== 'walk') { tv = 0; tw = 0; }
+    mode = keys.e ? 'graze' : keys.q ? 'up' : 'walk';
+    if (mode === 'graze') { tv = 0; tw = 0; }
     name = '키보드';
   } else {
     [, tv, tw, mode, name] = planAt(Math.max(0, t - 1));
@@ -493,38 +490,39 @@ function control(model, data, t) {
   const a = 1 - Math.exp(-dt / SMOOTH);
   v += (tv - v) * a; w += (tw - w) * a;
 
-  // 다리별 보폭 배율: 왼쪽 = 전진 - 회전, 오른쪽 = 전진 + 회전 (제자리 회전은 좌우가 반대로 걸음)
-  const kL = clamp(v - w, -1, 1), kR = clamp(v + w, -1, 1);
-  const amp = Math.max(Math.abs(kL), Math.abs(kR));  // 걸음 크기 (0이면 그냥 서 있음)
+  // 직진 방향 유지: 직진 명령이 시작될 때의 방향을 기억하고, 틀어지면 회전 동작으로 되돌림
+  const yaw = yawOf(data.qpos), key = name + tv + ',' + tw;
+  if (key !== cmdKey || tw !== 0 || tv === 0) hold = yaw;
+  cmdKey = key;
+  const fix = (tv !== 0 && tw === 0) ? clamp(G.heading * wrap(hold - yaw), -0.5, 0.5) : 0;
+  const turn = clamp(w + fix, -1, 1);
+
+  const ramp = clamp((t - 0.3) / 1.5, 0, 1);            // 시작할 때 천천히
+  const amp = Math.max(Math.abs(v), Math.abs(turn));     // 걸음 크기 (0이면 그냥 서 있음)
+  const flex = (v < 0 ? G.flexBack : G.flexFwd) * amp;   // 들 때 팔꿈치·무릎 굽힘
   const u0 = t / PERIOD;
-  const sway = Math.sin(2 * Math.PI * (u0 - SWAY_LEAD)) * amp; // + = 몸을 오른쪽으로 (왼다리를 드는 동안)
+  const lead = v < 0 ? G.swayLeadBack : G.swayLead;
+  const sway = Math.sin(2 * Math.PI * (u0 + SWING / 2 - 0.25 - lead)) * amp * G.sway * ramp; // + = 몸을 오른쪽으로 (쌍 A를 드는 동안)
 
   const c = STAND.slice();
-  for (const leg in LEG) {
-    const [i, side, kind] = LEG[leg];
-    const [fwd, lift0] = phase(u0 + OFFSET[leg]);
-    const f = fwd * (side > 0 ? kL : kR), l = lift0 * amp;
-    const shift = -side * G.sway * sway;   // 왼다리는 펴고 오른다리는 굽혀 몸을 오른쪽으로 (반대도 마찬가지)
-    if (kind === 'front') {
-      c[i] += G.frontYaw * f;
-      c[i + 1] += G.frontPro * f;
-      c[i + 2] += G.frontLift * l;
-      c[i + 4] += G.elbowLift * l + shift;
-    } else {
-      c[i] += G.hindPro * f;
-      c[i + 1] += G.hindLift * l;
-      c[i + 3] += G.kneeLift * l + shift;
-    }
+  for (const [fb, fs, hb, hs, ph] of PAIRS) {
+    const [fwd, lift0] = phase(u0 + ph);
+    const l = lift0 * amp;
+    c[fb] = G.proCenter + G.pro * fwd * v;                                     // 쌍의 앞뒤 (대각 뒷다리·견대는 연동)
+    c[fb + 1] += G.frontLift * l;                                              // 앞다리 들기
+    c[fb + 3] += flex * l + fs * G.turnFront * fwd * turn - fs * sway;         // 팔꿈치: 들기 + 회전 + 몸 옮기기
+    c[hb] += G.hindLift * l;                                                   // 뒷다리 들기
+    c[hb + 2] += flex * l + hs * G.turnHind * fwd * turn - hs * sway;          // 무릎: 들기 + 회전 + 몸 옮기기
   }
-  // 목·머리: 목표 자세로 부드럽게 (0.4 s 시간 상수)
+  // 목: 목표 자세로 부드럽게 (0.4 s 시간 상수)
   const nt = neckTarget(mode, t, w), b = 1 - Math.exp(-dt / 0.4);
-  for (let k = 0; k < 6; k++) { neck[k] += (nt[k] - neck[k]) * b; c[21 + k] = neck[k]; }
+  for (let k = 0; k < 2; k++) { neck[k] += (nt[k] - neck[k]) * b; c[17 + k] = neck[k]; }
 
-  for (let k = 0; k < 27; k++) {
+  for (let k = 0; k < 19; k++) {
     const lo = model.actuator_ctrlrange[2 * k], hi = model.actuator_ctrlrange[2 * k + 1];
     data.ctrl[k] = clamp(c[k], lo, hi);
   }
-  if (name !== shown) { shown = name; console.log('육지거북: ' + name + ' (t=' + t.toFixed(1) + 's)'); }
+  if (name !== shown) { shown = name; console.log('육지거북(대각): ' + name + ' (t=' + t.toFixed(1) + 's)'); }
 }`,
   },
   tt_keys: {

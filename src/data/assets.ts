@@ -2061,8 +2061,8 @@ const robotTortoise = `<mujoco model="robot_tortoise">
 </mujoco>
 `;
 
-// 육지거북 로봇: 해부학 관절(견대·어깨 3축·팔꿈치·고관절 3축·무릎·목 S자) 모델 (사용자 제공 MJCF)
-const landTortoise = `<mujoco model="land_tortoise_independent">
+// 육지거북 로봇: 해부학 관절 + 대각 연동(앞다리 sh_pro 하나가 견대 yaw·대각 뒷다리 hip_pro를 equality로 구동) 모델 (사용자 제공 MJCF)
+const landTortoise = `<mujoco model="land_tortoise_diagonal_linked">
   <!--
   육지거북 로봇 MJCF  (좌표: +x 전방, +y 좌측, +z 상방 / 길이 m / 각도 deg)
   링크 구조:
@@ -2102,19 +2102,11 @@ const landTortoise = `<mujoco model="land_tortoise_independent">
       <body name="neck0" pos="0.125 0 -0.005">
         <joint name="neck_yaw" class="act" axis="0 0 1" range="-40 40"/>
         <geom name="neck_base" class="bone" type="sphere" size="0.0162" mass="0.03" rgba="0.45 0.5 0.3 1"/>
-        <body name="neck1" pos="0 0 0">
-          <joint name="neck1_pitch" class="act" axis="0 -1 0" range="-25 65"/>
-          <geom name="neck1_bone" class="bone" fromto="0 0 0 0.03 0 0" size="0.0135" mass="0.02" rgba="0.45 0.5 0.3 1"/>
-        <body name="neck2" pos="0.03 0 0">
-          <joint name="neck2_pitch" class="act" axis="0 -1 0" range="-110 30"/>
-          <geom name="neck2_bone" class="bone" fromto="0 0 0 0.03 0 0" size="0.0135" mass="0.02" rgba="0.45 0.5 0.3 1"/>
-        <body name="neck3" pos="0.03 0 0">
-          <joint name="neck3_pitch" class="act" axis="0 -1 0" range="-30 60"/>
-          <geom name="neck3_bone" class="bone" fromto="0 0 0 0.03 0 0" size="0.0135" mass="0.02" rgba="0.45 0.5 0.3 1"/>
-          <body name="head" pos="0.03 0 0">
-            <joint name="head_yaw" class="act" axis="0 0 1" range="-35 35"/>
-            <joint name="head_pitch" class="act" axis="0 -1 0" range="-40 40"/>
-            <geom name="head_skull" type="ellipsoid" pos="0.032 0 0" size="0.03 0.019 0.016" mass="0.08" contype="2" conaffinity="0" friction="0.8 0.01 0.001" rgba="0.5 0.55 0.32 1"/>
+        <body name="neck" pos="0 0 0">
+          <joint name="neck_pitch" class="act" axis="0 -1 0" range="-30 30"/>
+          <geom name="neck_bone" class="bone" fromto="0 0 0 0.075 0 0" size="0.0135" mass="0.06" rgba="0.45 0.5 0.3 1"/>
+          <body name="head" pos="0.075 0 0">
+            <geom name="head_skull" type="ellipsoid" pos="0.032 0 0" size="0.03 0.019 0.016" mass="0.085" contype="2" conaffinity="0" friction="0.8 0.01 0.001" rgba="0.5 0.55 0.32 1"/>
             <geom name="head_beak" class="bone" type="sphere" pos="0.059 0 -0.004" size="0.008" mass="0.005" rgba="0.3 0.28 0.2 1"/>
             <geom name="eye_l" class="bone" type="sphere" pos="0.04 0.014 0.008" size="0.0045" mass="0.001" rgba="0.05 0.05 0.05 1"/>
             <geom name="eye_r" class="bone" type="sphere" pos="0.04 -0.014 0.008" size="0.0045" mass="0.001" rgba="0.05 0.05 0.05 1"/>
@@ -2122,8 +2114,6 @@ const landTortoise = `<mujoco model="land_tortoise_independent">
             <site name="head_tip" pos="0.062 0 0" size="0.004" rgba="1 0 0 1"/>
             <camera name="head_cam" pos="0.052 0 0.006" xyaxes="0 -1 0 0 0 1" fovy="75"/>
           </body>
-        </body>
-        </body>
         </body>
       </body>
       <body name="fl_girdle" pos="0.082 0.03 0.045">
@@ -2206,35 +2196,37 @@ const landTortoise = `<mujoco model="land_tortoise_independent">
       </body>
     </body>
   </worldbody>
+  <!-- 대각선 연결 구조 (diagonal couplet): 구동 변수 = 앞다리 sh_pro 1개.
+       ① 같은 쪽 견대 yaw 가 sh_pro 에 기어 연동(girdle_yaw = c0 + c1*sh_pro)
+       ② 대각선 반대편 뒷다리 hip_pro 가 연동(FL<->HR, FR<->HL: hip_pro = b + a*sh_pro)
+       두 대각쌍은 180° 위상차로 구동. 연동 시 sh_pro 유효 구동 범위 = 11.5~39° -->
+  <equality>
+    <joint name="link_girdle_fl" joint1="fl_girdle_yaw" joint2="fl_sh_pro" polycoef="-0.63355 1.42000 0 0 0"/>
+    <joint name="link_girdle_fr" joint1="fr_girdle_yaw" joint2="fr_sh_pro" polycoef="-0.63355 1.42000 0 0 0"/>
+    <joint name="diag_FL_HR" joint1="hr_hip_pro" joint2="fl_sh_pro" polycoef="-0.97389 1.70000 0 0 0"/>
+    <joint name="diag_FR_HL" joint1="hl_hip_pro" joint2="fr_sh_pro" polycoef="-0.97389 1.70000 0 0 0"/>
+  </equality>
   <actuator>
-    <position name="a_fl_girdle_yaw" joint="fl_girdle_yaw" ctrlrange="-0.34907 0.34907"/>
-    <position name="a_fl_sh_pro" joint="fl_sh_pro" ctrlrange="-0.61087 0.69813"/>
+    <position name="a_fl_sh_pro" joint="fl_sh_pro" ctrlrange="0.20071 0.68068"/>
     <position name="a_fl_sh_elev" joint="fl_sh_elev" ctrlrange="-0.61087 0.26180"/>
     <position name="a_fl_sh_rot" joint="fl_sh_rot" ctrlrange="-0.26180 0.69813"/>
     <position name="a_fl_elbow" joint="fl_elbow" ctrlrange="0.43633 2.61799"/>
     <position name="a_fl_fore_rot" joint="fl_fore_rot" ctrlrange="-0.52360 0.43633"/>
-    <position name="a_fr_girdle_yaw" joint="fr_girdle_yaw" ctrlrange="-0.34907 0.34907"/>
-    <position name="a_fr_sh_pro" joint="fr_sh_pro" ctrlrange="-0.61087 0.69813"/>
+    <position name="a_fr_sh_pro" joint="fr_sh_pro" ctrlrange="0.20071 0.68068"/>
     <position name="a_fr_sh_elev" joint="fr_sh_elev" ctrlrange="-0.61087 0.26180"/>
     <position name="a_fr_sh_rot" joint="fr_sh_rot" ctrlrange="-0.26180 0.69813"/>
     <position name="a_fr_elbow" joint="fr_elbow" ctrlrange="0.43633 2.61799"/>
     <position name="a_fr_fore_rot" joint="fr_fore_rot" ctrlrange="-0.52360 0.43633"/>
     <position name="a_pelvis_yaw" joint="pelvis_yaw" ctrlrange="-0.15708 0.15708"/>
-    <position name="a_hl_hip_pro" joint="hl_hip_pro" ctrlrange="-0.87266 0.61087"/>
     <position name="a_hl_hip_elev" joint="hl_hip_elev" ctrlrange="-0.52360 0.34907"/>
     <position name="a_hl_hip_rot" joint="hl_hip_rot" ctrlrange="-0.52360 0.52360"/>
     <position name="a_hl_knee" joint="hl_knee" ctrlrange="0.52360 2.61799"/>
-    <position name="a_hr_hip_pro" joint="hr_hip_pro" ctrlrange="-0.87266 0.61087"/>
     <position name="a_hr_hip_elev" joint="hr_hip_elev" ctrlrange="-0.52360 0.34907"/>
     <position name="a_hr_hip_rot" joint="hr_hip_rot" ctrlrange="-0.52360 0.52360"/>
     <position name="a_hr_knee" joint="hr_knee" ctrlrange="0.52360 2.61799"/>
     <!-- 목·머리: 가벼운 관절이라 낮은 게인/토크 -->
     <position name="a_neck_yaw" joint="neck_yaw" kp="3" kv="0.15" forcerange="-0.8 0.8" ctrlrange="-0.69813 0.69813"/>
-    <position name="a_neck1_pitch" joint="neck1_pitch" kp="3" kv="0.15" forcerange="-0.8 0.8" ctrlrange="-0.43633 1.13446"/>
-    <position name="a_neck2_pitch" joint="neck2_pitch" kp="3" kv="0.15" forcerange="-0.8 0.8" ctrlrange="-1.91986 0.52360"/>
-    <position name="a_neck3_pitch" joint="neck3_pitch" kp="3" kv="0.15" forcerange="-0.8 0.8" ctrlrange="-0.52360 1.04720"/>
-    <position name="a_head_yaw" joint="head_yaw" kp="3" kv="0.15" forcerange="-0.8 0.8" ctrlrange="-0.61087 0.61087"/>
-    <position name="a_head_pitch" joint="head_pitch" kp="3" kv="0.15" forcerange="-0.8 0.8" ctrlrange="-0.69813 0.69813"/>
+    <position name="a_neck_pitch" joint="neck_pitch" kp="3" kv="0.15" forcerange="-0.8 0.8" ctrlrange="-0.52360 0.52360"/>
   </actuator>
   <sensor>
     <touch name="touch_fl" site="fl_foot"/>
@@ -2253,7 +2245,7 @@ const landTortoise = `<mujoco model="land_tortoise_independent">
     <framepos name="pos_hr_foot" objtype="site" objname="hr_foot" reftype="body" refname="carapace"/>
   </sensor>
   <keyframe>
-    <key name="stand" qpos="0 0 0.11 1 0 0 0 0 0.190241 -0.300197 0.141372 0 -0.123918 0.00768664 0 0.500423 -0.132988 0.112622 1.59448 -0.0675734 0 0.00768664 0 0.500423 -0.132988 0.112622 1.59448 -0.0675734 0 0 -0.176529 -0.023352 0.0587371 1.62458 0 -0.176529 -0.023352 0.0587371 1.62458 0"/>
+    <key name="stand" qpos="0 0 0.11 1 0 0 0 0 0 0.0379405 0 0.472884 -0.142658 0.123734 1.6008 -0.0742407 0 0.0379405 0 0.472884 -0.142658 0.123734 1.6008 -0.0742407 0 0 -0.169991 -0.023562 0.0610977 1.62467 0 -0.169991 -0.023562 0.0610977 1.62467 0"/>
   </keyframe>
 </mujoco>
 `;
@@ -2403,10 +2395,10 @@ export const BUILTIN_ASSETS: BuiltinAsset[] = [
     xml: robotTortoise,
   },
   {
-    id: 'land-tortoise', name: '육지거북 로봇 (해부학 관절)', nameEn: 'Land Tortoise (anatomical joints)', category: 'robot',
-    description: '육지거북(Testudo) 문헌의 관절 구조를 따른 4 kg 4족 보행 모델입니다. 견대 yaw, 어깨 3축(protraction·거상·회전), 팔꿈치와 전완 회전, 고관절 3축, 무릎, 좌우가 공유하는 골반 yaw, S자로 접히는 목 3마디와 머리(머리 카메라 포함)를 27개 위치 서보로 움직이고, 손목·발목은 스프링 수동 관절입니다. 플레이그라운드 → 스크립트 → "육지거북: 걷기 (키보드·데모)" 템플릿으로 한 다리씩 들며 몸을 좌우로 옮겨 균형을 잡는 측면순서 걸음을 보세요. W/S/A/D로 조종하고 E로 풀 뜯기, Q로 목을 움츠립니다.',
-    tags: ['거북이', 'tortoise', '4족', '보행', '측면순서 걸음', '목', '머리 카메라'],
-    features: ['free joint', 'multi-hinge shoulder/hip (3-DOF)', 'passive spring joints (wrist/ankle)', 'position actuator (per-actuator gain override)', 'touch/gyro/accelerometer/framequat/framepos sensor', 'body camera', 'keyframe'],
+    id: 'land-tortoise', name: '육지거북 로봇 (대각 연동)', nameEn: 'Land Tortoise (diagonal-linked)', category: 'robot',
+    description: '육지거북(Testudo) 문헌의 관절 구조를 따른 4 kg 4족 보행 모델입니다. 앞다리 어깨 protraction(sh_pro) 하나가 같은 쪽 견대 yaw와 대각선 반대편 뒷다리 고관절을 equality(기어 연동)로 함께 움직여, 대각선 두 다리(앞왼+뒤오른, 앞오른+뒤왼)가 한 쌍으로 걷습니다. 어깨·고관절 거상과 회전, 팔꿈치·무릎, 골반 yaw, 목 yaw/pitch를 19개 위치 서보로 움직이고, 손목·발목은 스프링 수동 관절이며 머리 카메라가 있습니다. 플레이그라운드 → 스크립트 → "육지거북: 대각 보행 (키보드·데모)" 템플릿으로 걸어 보세요. W/S/A/D로 조종하고 E로 풀 뜯기, Q로 고개를 듭니다.',
+    tags: ['거북이', 'tortoise', '4족', '보행', '대각 보행', 'equality 연동', '머리 카메라'],
+    features: ['free joint', 'equality joint coupling (diagonal couplet, polycoef)', 'multi-hinge shoulder/hip (3-DOF)', 'passive spring joints (wrist/ankle)', 'position actuator (per-actuator gain override)', 'touch/gyro/accelerometer/framequat/framepos sensor', 'body camera', 'keyframe'],
     xml: landTortoise,
   },
   {
