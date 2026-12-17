@@ -2061,6 +2061,203 @@ const robotTortoise = `<mujoco model="robot_tortoise">
 </mujoco>
 `;
 
+// 육지거북 로봇: 해부학 관절(견대·어깨 3축·팔꿈치·고관절 3축·무릎·목 S자) 모델 (사용자 제공 MJCF)
+const landTortoise = `<mujoco model="land_tortoise_independent">
+  <!--
+  육지거북 로봇 MJCF  (좌표: +x 전방, +y 좌측, +z 상방 / 길이 m / 각도 deg)
+  링크 구조:
+    carapace(free) ─┬─ {fl,fr}_girdle  : 견대(scapular prong+acromion+coracoid) yaw+pitch
+                    │     └ {fl,fr}_hum : 견관절 3축(sh_pro→sh_elev→sh_rot, 직교 3 hinge = TATOR II 방식)
+                    │          └ {fl,fr}_ante : 주관절(elbow) + 전완 역회전(fore_rot)
+                    │               └ {fl,fr}_manus : 수근 수동관절(wrist) + 발패드
+                    ├─ neck0 (neck_yaw) → neck1/2/3 (pitch, 수직 S자 굴곡) → head (head_yaw → head_pitch) + head_cam
+                    └─ pelvis (yaw 1축, 좌우 공유 → 양 뒷다리 역위상)
+                          └ {hl,hr}_fem : 고관절 3축(hip_pro→hip_elev→hip_rot)
+                               └ {hl,hr}_tib : 슬관절(knee)
+                                    └ {hl,hr}_pes : 족근 수동관절(ankle) + 발패드
+  모든 관절: 양의 방향 = 문헌상 protraction/거상/굴곡. 좌우 대칭(미러 축) 이므로 같은 값 = 대칭 동작.
+  가동범위는 각 관절 range 속성 + 아래 주석 참조. 근거 등급 A=Testudo 직접측정, B=근연 거북류, C=설계추정.
+  -->
+  <compiler angle="degree" autolimits="true" inertiafromgeom="auto"/>
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="5"/>
+  <default>
+    <joint damping="0.25" armature="0.004" frictionloss="0.02" limited="true"/>
+    <position kp="18" kv="0.7" forcelimited="true" forcerange="-4 4"/>
+    <default class="act"/>
+    <default class="passive"><joint stiffness="1.2" damping="0.05" frictionloss="0"/></default>
+    <default class="bone"><geom type="capsule" contype="0" conaffinity="0" rgba="0.55 0.5 0.35 1" size="0.009"/></default>
+    <default class="pad"><geom type="sphere" contype="2" conaffinity="1" friction="1.1 0.01 0.001" rgba="0.25 0.2 0.15 1" condim="4"/></default>
+  </default>
+  <asset><texture type="skybox" builtin="gradient" rgb1="0.8 0.88 0.95" rgb2="0.95 0.95 0.95" width="64" height="64"/><texture name="grid" type="2d" builtin="checker" rgb1="0.78 0.76 0.7" rgb2="0.7 0.68 0.62" width="256" height="256" mark="edge" markrgb="0.5 0.5 0.5"/><material name="grid" texture="grid" texrepeat="12 12" reflectance="0.05"/></asset>
+  <worldbody>
+    <light pos="0 0 1.5" dir="0 0 -1" diffuse="0.9 0.9 0.9"/>
+    <geom name="ground" type="plane" size="3 3 0.05" material="grid" contype="1" conaffinity="6" friction="1 0.01 0.001"/>
+    <body name="carapace" pos="0 0 0.075">
+      <freejoint name="root"/>
+      <geom name="carapace_dome" type="ellipsoid" pos="0 0 0.02" size="0.150 0.115 0.060" mass="1.9" contype="4" conaffinity="1" friction="0.6 0.01 0.001" rgba="0.42 0.36 0.2 1"/>
+      <geom name="plastron" type="ellipsoid" pos="0 0 -0.049" size="0.135 0.092 0.006" mass="0.7" contype="4" conaffinity="1" friction="0.25 0.005 0.0005" rgba="0.75 0.7 0.5 1"/>
+      <geom name="payload" type="box" pos="-0.073 0 -0.01" size="0.07 0.05 0.02" mass="0.6" contype="0" conaffinity="0" group="3"/>
+      <site name="imu" pos="0 0 0" size="0.006"/>
+      <site name="front_mark" pos="0.15 0 0.02" size="0.008" rgba="1 0 0 1"/>
+      <body name="neck0" pos="0.125 0 -0.005">
+        <joint name="neck_yaw" class="act" axis="0 0 1" range="-40 40"/>
+        <geom name="neck_base" class="bone" type="sphere" size="0.0162" mass="0.03" rgba="0.45 0.5 0.3 1"/>
+        <body name="neck1" pos="0 0 0">
+          <joint name="neck1_pitch" class="act" axis="0 -1 0" range="-25 65"/>
+          <geom name="neck1_bone" class="bone" fromto="0 0 0 0.03 0 0" size="0.0135" mass="0.02" rgba="0.45 0.5 0.3 1"/>
+        <body name="neck2" pos="0.03 0 0">
+          <joint name="neck2_pitch" class="act" axis="0 -1 0" range="-110 30"/>
+          <geom name="neck2_bone" class="bone" fromto="0 0 0 0.03 0 0" size="0.0135" mass="0.02" rgba="0.45 0.5 0.3 1"/>
+        <body name="neck3" pos="0.03 0 0">
+          <joint name="neck3_pitch" class="act" axis="0 -1 0" range="-30 60"/>
+          <geom name="neck3_bone" class="bone" fromto="0 0 0 0.03 0 0" size="0.0135" mass="0.02" rgba="0.45 0.5 0.3 1"/>
+          <body name="head" pos="0.03 0 0">
+            <joint name="head_yaw" class="act" axis="0 0 1" range="-35 35"/>
+            <joint name="head_pitch" class="act" axis="0 -1 0" range="-40 40"/>
+            <geom name="head_skull" type="ellipsoid" pos="0.032 0 0" size="0.03 0.019 0.016" mass="0.08" contype="2" conaffinity="0" friction="0.8 0.01 0.001" rgba="0.5 0.55 0.32 1"/>
+            <geom name="head_beak" class="bone" type="sphere" pos="0.059 0 -0.004" size="0.008" mass="0.005" rgba="0.3 0.28 0.2 1"/>
+            <geom name="eye_l" class="bone" type="sphere" pos="0.04 0.014 0.008" size="0.0045" mass="0.001" rgba="0.05 0.05 0.05 1"/>
+            <geom name="eye_r" class="bone" type="sphere" pos="0.04 -0.014 0.008" size="0.0045" mass="0.001" rgba="0.05 0.05 0.05 1"/>
+            <site name="head_eye" pos="0.032 0 0.004" size="0.004" rgba="0 0.6 1 1"/>
+            <site name="head_tip" pos="0.062 0 0" size="0.004" rgba="1 0 0 1"/>
+            <camera name="head_cam" pos="0.052 0 0.006" xyaxes="0 -1 0 0 0 1" fovy="75"/>
+          </body>
+        </body>
+        </body>
+        </body>
+      </body>
+      <body name="fl_girdle" pos="0.082 0.03 0.045">
+        <joint name="fl_girdle_yaw" class="act" axis="0.14296 0 -0.98973" range="-20 20"/>
+        <joint name="fl_girdle_pitch" class="passive" axis="0 -1 0" range="-7.5 7.5"/>
+        <geom name="fl_prong" class="bone" fromto="0 0 0 0.013 0 -0.09" size="0.007" mass="0.03"/>
+        <geom name="fl_coracoid" class="bone" fromto="0.013 0 -0.09 -0.007 0.042 -0.055" size="0.007" mass="0.02"/>
+        <body name="fl_hum" pos="-0.007 0.042 -0.055">
+          <joint name="fl_sh_pro"  class="act" axis="0 0 -1" range="-35 40"/>
+          <joint name="fl_sh_elev" class="act" axis="1 0 0" range="-35 15"/>
+          <joint name="fl_sh_rot"  class="act" axis="0 1 0" range="-15 40"/>
+          <geom name="fl_humerus" class="bone" fromto="0 0 0 0 0.08 0" size="0.010" mass="0.06"/>
+          <body name="fl_ante" pos="0 0.08 0">
+            <joint name="fl_elbow" class="act" axis="-1 0 0" range="25 150"/>
+            <joint name="fl_fore_rot" class="act" axis="0 1 0" range="-30 25"/>
+            <geom name="fl_antebrachium" class="bone" fromto="0 0 0 0 0.045 0" size="0.010" mass="0.035"/>
+            <body name="fl_manus" pos="0 0.045 0">
+              <joint name="fl_wrist" class="passive" axis="-1 0 0" range="-12 12"/>
+              <geom name="fl_manus_bone" class="bone" fromto="0 0 0 0 0.035 0" size="0.011" mass="0.025"/>
+              <geom name="fl_pad" class="pad" pos="0 0.035 0" size="0.011" mass="0.015"/><site name="fl_foot" pos="0 0.035 0" size="0.0143" rgba="1 0.2 0.2 0.3"/>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="fr_girdle" pos="0.082 -0.03 0.045">
+        <joint name="fr_girdle_yaw" class="act" axis="-0.14296 0 0.98973" range="-20 20"/>
+        <joint name="fr_girdle_pitch" class="passive" axis="0 -1 0" range="-7.5 7.5"/>
+        <geom name="fr_prong" class="bone" fromto="0 0 0 0.013 0 -0.09" size="0.007" mass="0.03"/>
+        <geom name="fr_coracoid" class="bone" fromto="0.013 0 -0.09 -0.007 -0.042 -0.055" size="0.007" mass="0.02"/>
+        <body name="fr_hum" pos="-0.007 -0.042 -0.055">
+          <joint name="fr_sh_pro"  class="act" axis="0 0 1" range="-35 40"/>
+          <joint name="fr_sh_elev" class="act" axis="-1 0 0" range="-35 15"/>
+          <joint name="fr_sh_rot"  class="act" axis="0 1 0" range="-15 40"/>
+          <geom name="fr_humerus" class="bone" fromto="0 0 0 0 -0.08 0" size="0.010" mass="0.06"/>
+          <body name="fr_ante" pos="0 -0.08 0">
+            <joint name="fr_elbow" class="act" axis="1 0 0" range="25 150"/>
+            <joint name="fr_fore_rot" class="act" axis="0 1 0" range="-30 25"/>
+            <geom name="fr_antebrachium" class="bone" fromto="0 0 0 0 -0.045 0" size="0.010" mass="0.035"/>
+            <body name="fr_manus" pos="0 -0.045 0">
+              <joint name="fr_wrist" class="passive" axis="1 0 0" range="-12 12"/>
+              <geom name="fr_manus_bone" class="bone" fromto="0 0 0 0 -0.035 0" size="0.011" mass="0.025"/>
+              <geom name="fr_pad" class="pad" pos="0 -0.035 0" size="0.011" mass="0.015"/><site name="fr_foot" pos="0 -0.035 0" size="0.0143" rgba="1 0.2 0.2 0.3"/>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="pelvis" pos="-0.095 0 -0.003">
+        <joint name="pelvis_yaw" class="act" axis="0 0 -1" range="-9 9"/>
+        <geom name="pelvis_bar" class="bone" fromto="0 -0.052 0 0 0.052 0" size="0.008" mass="0.08"/>
+        <body name="hl_fem" pos="0 0.052 0">
+          <joint name="hl_hip_pro"  class="act" axis="0 0 -1" range="-50 35"/>
+          <joint name="hl_hip_elev" class="act" axis="1 0 0" range="-30 20"/>
+          <joint name="hl_hip_rot"  class="act" axis="0 1 0" range="-30 30"/>
+          <geom name="hl_femur" class="bone" fromto="0 0 0 0 0.062 0" size="0.011" mass="0.05"/>
+          <body name="hl_tib" pos="0 0.062 0">
+            <joint name="hl_knee" class="act" axis="-1 0 0" range="30 150"/>
+            <geom name="hl_tibia" class="bone" fromto="0 0 0 0 0.055 0" size="0.010" mass="0.04"/>
+            <body name="hl_pes" pos="0 0.055 0">
+              <joint name="hl_ankle" class="passive" axis="-1 0 0" range="-10 10"/>
+              <geom name="hl_pes_bone" class="bone" fromto="0 0 0 0 0.038 0" size="0.012" mass="0.03"/>
+              <geom name="hl_pad" class="pad" pos="0 0.038 0" size="0.013" mass="0.015"/><site name="hl_foot" pos="0 0.038 0" size="0.0169" rgba="1 0.2 0.2 0.3"/>
+            </body>
+          </body>
+        </body>
+        <body name="hr_fem" pos="0 -0.052 0">
+          <joint name="hr_hip_pro"  class="act" axis="0 0 1" range="-50 35"/>
+          <joint name="hr_hip_elev" class="act" axis="-1 0 0" range="-30 20"/>
+          <joint name="hr_hip_rot"  class="act" axis="0 1 0" range="-30 30"/>
+          <geom name="hr_femur" class="bone" fromto="0 0 0 0 -0.062 0" size="0.011" mass="0.05"/>
+          <body name="hr_tib" pos="0 -0.062 0">
+            <joint name="hr_knee" class="act" axis="1 0 0" range="30 150"/>
+            <geom name="hr_tibia" class="bone" fromto="0 0 0 0 -0.055 0" size="0.010" mass="0.04"/>
+            <body name="hr_pes" pos="0 -0.055 0">
+              <joint name="hr_ankle" class="passive" axis="1 0 0" range="-10 10"/>
+              <geom name="hr_pes_bone" class="bone" fromto="0 0 0 0 -0.038 0" size="0.012" mass="0.03"/>
+              <geom name="hr_pad" class="pad" pos="0 -0.038 0" size="0.013" mass="0.015"/><site name="hr_foot" pos="0 -0.038 0" size="0.0169" rgba="1 0.2 0.2 0.3"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="a_fl_girdle_yaw" joint="fl_girdle_yaw" ctrlrange="-0.34907 0.34907"/>
+    <position name="a_fl_sh_pro" joint="fl_sh_pro" ctrlrange="-0.61087 0.69813"/>
+    <position name="a_fl_sh_elev" joint="fl_sh_elev" ctrlrange="-0.61087 0.26180"/>
+    <position name="a_fl_sh_rot" joint="fl_sh_rot" ctrlrange="-0.26180 0.69813"/>
+    <position name="a_fl_elbow" joint="fl_elbow" ctrlrange="0.43633 2.61799"/>
+    <position name="a_fl_fore_rot" joint="fl_fore_rot" ctrlrange="-0.52360 0.43633"/>
+    <position name="a_fr_girdle_yaw" joint="fr_girdle_yaw" ctrlrange="-0.34907 0.34907"/>
+    <position name="a_fr_sh_pro" joint="fr_sh_pro" ctrlrange="-0.61087 0.69813"/>
+    <position name="a_fr_sh_elev" joint="fr_sh_elev" ctrlrange="-0.61087 0.26180"/>
+    <position name="a_fr_sh_rot" joint="fr_sh_rot" ctrlrange="-0.26180 0.69813"/>
+    <position name="a_fr_elbow" joint="fr_elbow" ctrlrange="0.43633 2.61799"/>
+    <position name="a_fr_fore_rot" joint="fr_fore_rot" ctrlrange="-0.52360 0.43633"/>
+    <position name="a_pelvis_yaw" joint="pelvis_yaw" ctrlrange="-0.15708 0.15708"/>
+    <position name="a_hl_hip_pro" joint="hl_hip_pro" ctrlrange="-0.87266 0.61087"/>
+    <position name="a_hl_hip_elev" joint="hl_hip_elev" ctrlrange="-0.52360 0.34907"/>
+    <position name="a_hl_hip_rot" joint="hl_hip_rot" ctrlrange="-0.52360 0.52360"/>
+    <position name="a_hl_knee" joint="hl_knee" ctrlrange="0.52360 2.61799"/>
+    <position name="a_hr_hip_pro" joint="hr_hip_pro" ctrlrange="-0.87266 0.61087"/>
+    <position name="a_hr_hip_elev" joint="hr_hip_elev" ctrlrange="-0.52360 0.34907"/>
+    <position name="a_hr_hip_rot" joint="hr_hip_rot" ctrlrange="-0.52360 0.52360"/>
+    <position name="a_hr_knee" joint="hr_knee" ctrlrange="0.52360 2.61799"/>
+    <!-- 목·머리: 가벼운 관절이라 낮은 게인/토크 -->
+    <position name="a_neck_yaw" joint="neck_yaw" kp="3" kv="0.15" forcerange="-0.8 0.8" ctrlrange="-0.69813 0.69813"/>
+    <position name="a_neck1_pitch" joint="neck1_pitch" kp="3" kv="0.15" forcerange="-0.8 0.8" ctrlrange="-0.43633 1.13446"/>
+    <position name="a_neck2_pitch" joint="neck2_pitch" kp="3" kv="0.15" forcerange="-0.8 0.8" ctrlrange="-1.91986 0.52360"/>
+    <position name="a_neck3_pitch" joint="neck3_pitch" kp="3" kv="0.15" forcerange="-0.8 0.8" ctrlrange="-0.52360 1.04720"/>
+    <position name="a_head_yaw" joint="head_yaw" kp="3" kv="0.15" forcerange="-0.8 0.8" ctrlrange="-0.61087 0.61087"/>
+    <position name="a_head_pitch" joint="head_pitch" kp="3" kv="0.15" forcerange="-0.8 0.8" ctrlrange="-0.69813 0.69813"/>
+  </actuator>
+  <sensor>
+    <touch name="touch_fl" site="fl_foot"/>
+    <touch name="touch_fr" site="fr_foot"/>
+    <touch name="touch_hl" site="hl_foot"/>
+    <touch name="touch_hr" site="hr_foot"/>
+    <gyro name="gyro" site="imu"/><accelerometer name="accel" site="imu"/>
+    <framequat name="body_quat" objtype="body" objname="carapace"/>
+    <framequat name="head_quat" objtype="body" objname="head"/>
+    <framepos name="head_tip_pos" objtype="site" objname="head_tip"/>
+    <gyro name="head_gyro" site="head_eye"/>
+    <framepos name="body_pos" objtype="body" objname="carapace"/>
+    <framepos name="pos_fl_foot" objtype="site" objname="fl_foot" reftype="body" refname="carapace"/>
+    <framepos name="pos_fr_foot" objtype="site" objname="fr_foot" reftype="body" refname="carapace"/>
+    <framepos name="pos_hl_foot" objtype="site" objname="hl_foot" reftype="body" refname="carapace"/>
+    <framepos name="pos_hr_foot" objtype="site" objname="hr_foot" reftype="body" refname="carapace"/>
+  </sensor>
+  <keyframe>
+    <key name="stand" qpos="0 0 0.11 1 0 0 0 0 0.190241 -0.300197 0.141372 0 -0.123918 0.00768664 0 0.500423 -0.132988 0.112622 1.59448 -0.0675734 0 0.00768664 0 0.500423 -0.132988 0.112622 1.59448 -0.0675734 0 0 -0.176529 -0.023352 0.0587371 1.62458 0 -0.176529 -0.023352 0.0587371 1.62458 0"/>
+  </keyframe>
+</mujoco>
+`;
+
 export const BUILTIN_ASSETS: BuiltinAsset[] = [
   // basic
   {
@@ -2204,6 +2401,13 @@ export const BUILTIN_ASSETS: BuiltinAsset[] = [
     tags: ['거북이', 'tortoise', '4족', '보행', '영상 분석'],
     features: ['free joint', 'convex mesh (inline vertex)', '3-DOF legs (hip yaw/pitch + knee/elbow) + neck slide', 'position actuator', 'touch sensor', 'framequat/velocimeter', 'keyframe'],
     xml: robotTortoise,
+  },
+  {
+    id: 'land-tortoise', name: '육지거북 로봇 (해부학 관절)', nameEn: 'Land Tortoise (anatomical joints)', category: 'robot',
+    description: '육지거북(Testudo) 문헌의 관절 구조를 따른 4 kg 4족 보행 모델입니다. 견대 yaw, 어깨 3축(protraction·거상·회전), 팔꿈치와 전완 회전, 고관절 3축, 무릎, 좌우가 공유하는 골반 yaw, S자로 접히는 목 3마디와 머리(머리 카메라 포함)를 27개 위치 서보로 움직이고, 손목·발목은 스프링 수동 관절입니다. 플레이그라운드 → 스크립트 → "육지거북: 걷기 (키보드·데모)" 템플릿으로 한 다리씩 들며 몸을 좌우로 옮겨 균형을 잡는 측면순서 걸음을 보세요. W/S/A/D로 조종하고 E로 풀 뜯기, Q로 목을 움츠립니다.',
+    tags: ['거북이', 'tortoise', '4족', '보행', '측면순서 걸음', '목', '머리 카메라'],
+    features: ['free joint', 'multi-hinge shoulder/hip (3-DOF)', 'passive spring joints (wrist/ankle)', 'position actuator (per-actuator gain override)', 'touch/gyro/accelerometer/framequat/framepos sensor', 'body camera', 'keyframe'],
+    xml: landTortoise,
   },
   {
     id: 'tracked-drive', name: '궤도형 구동부 (크롤러)', nameEn: 'Tracked Drive Unit', category: 'robot',

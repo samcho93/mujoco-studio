@@ -380,6 +380,153 @@ function control(model, data, t) {
   if (name !== shown) { shown = name; console.log('순찰: ' + name + ' (t=' + t.toFixed(1) + 's)'); }
 }`,
   },
+  land_tortoise: {
+    label: '육지거북: 걷기 (키보드·데모)',
+    code: `// 에셋 라이브러리의 "육지거북 로봇 (해부학 관절)"용 4족 보행 컨트롤러 (액추에이터 27개)
+// 걸음: 측면순서(lateral sequence) — 왼뒤 → 왼앞 → 오른뒤 → 오른앞, 한 번에 한 다리만 들고 세 다리로 지탱.
+// 왼쪽 다리를 들 때는 몸을 오른쪽으로, 오른쪽 다리를 들 때는 왼쪽으로 옮겨(팔꿈치·무릎을 좌우 반대로 굽혀)
+// 무게중심을 땅에 닿은 세 발의 삼각형 안에 둡니다. 이게 없으면 다리를 든 쪽으로 몸이 기울어 발이 끌립니다.
+//
+// 조종 (3D 뷰를 한 번 클릭한 뒤):  W / S 전진 / 후진,  A / D 왼쪽 / 오른쪽으로 돌기,
+//                                  E 고개 숙여 풀 뜯기,  Q 목 움츠리기  (키를 놓으면 멈춤)
+// 키를 한 번도 누르지 않으면 자동 데모(전진 → 왼쪽으로 돌기 → 전진 → 풀 뜯기 → 후진 → 두리번)를 반복합니다.
+
+// ---- 걸음 설정 ----
+const PERIOD = 2.4;   // 한 걸음 주기(s): 네 다리가 한 번씩 드는 시간
+const SWING = 0.25;   // 주기 중 한 다리가 공중에 있는 비율 (0.25 = 늘 세 다리 지탱)
+const OFFSET = { hl: 0, fl: 0.75, hr: 0.5, fr: 0.25 }; // 왼뒤(0) → 왼앞(¼) → 오른뒤(½) → 오른앞(¾) 순서로 듦
+const SWAY_LEAD = 0.05; // 몸 옮기기를 다리 들기보다 얼마나 먼저 시작할지 (주기 비율)
+const G = {
+  frontYaw: 0.32,  // 앞다리 견대 yaw 보폭(rad) — 발 앞뒤
+  frontPro: 0.18,  // 앞다리 어깨 protraction 보폭(rad)
+  frontLift: 0.39, // 앞다리 어깨 거상(들기)
+  elbowLift: 0.30, // 들 때 팔꿈치 굽힘(발을 더 높이)
+  hindPro: 0.50,   // 뒷다리 고관절 protraction 보폭(rad)
+  hindLift: 0.37,  // 뒷다리 고관절 거상(들기)
+  kneeLift: 0.30,  // 들 때 무릎 굽힘
+  sway: 0.30,      // 몸 좌우 옮기기: 팔꿈치·무릎 굽힘 진폭(rad)
+};
+const SMOOTH = 1.2;  // 속도·회전 명령이 바뀔 때 따라가는 시간 상수(s)
+
+// ---- 액추에이터 번호 (모델의 <actuator> 순서) ----
+// 앞다리 +0 girdle_yaw, +1 sh_pro, +2 sh_elev, +3 sh_rot, +4 elbow, +5 fore_rot   (fl 0, fr 6)
+// 12 = pelvis_yaw,  뒷다리 +0 hip_pro, +1 hip_elev, +2 hip_rot, +3 knee            (hl 13, hr 17)
+// 목·머리 21 neck_yaw, 22 neck1_pitch, 23 neck2_pitch, 24 neck3_pitch, 25 head_yaw, 26 head_pitch (+ = 위로)
+const LEG = { fl: [0, 1, 'front'], fr: [6, -1, 'front'], hl: [13, 1, 'hind'], hr: [17, -1, 'hind'] }; // [시작 번호, 좌(+1)/우(-1), 종류]
+// 서 있는 자세 = keyframe "stand"의 관절값
+const STAND = [0.0077, 0.5004, -0.1330, 0.1126, 1.5945, -0.0676,
+               0.0077, 0.5004, -0.1330, 0.1126, 1.5945, -0.0676,
+               0.0,
+               -0.1765, -0.0234, 0.0587, 1.6246,
+               -0.1765, -0.0234, 0.0587, 1.6246,
+               0, 0.1902, -0.3002, 0.1414, 0, -0.1239];
+// 목 자세 [neck_yaw, neck1, neck2, neck3, head_yaw, head_pitch]
+const NECK = {
+  stand: STAND.slice(21),
+  graze: [0, -0.43, 0.3, -0.5, 0, -0.6],   // 고개를 땅까지 숙임 (부리가 바닥에 닿음)
+  tuck: [0, 0.8, -1.9, 1.04, 0, 0.6],      // 목을 S자로 접어 머리를 등껍질 쪽으로
+  up: [0, 0.5, -0.3, 0.0, 0, 0.2],         // 고개를 들어 위를 봄
+};
+
+// ---- 키보드 ----
+const keys = window.__ltKeys || (window.__ltKeys = {});
+if (!window.__ltKeysOn) {
+  window.__ltKeysOn = true;
+  const ok = (e) => !(e.target.closest && e.target.closest('input, textarea, select, [contenteditable], .cm-editor'));
+  window.addEventListener('keydown', (e) => { if (ok(e)) { keys[e.key.toLowerCase()] = true; keys.used = true; } });
+  window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+  window.addEventListener('blur', () => { for (const k in keys) if (k !== 'used') keys[k] = false; });
+}
+
+// ---- 자동 데모 순서표: [시간(s), 전진(-1..1), 회전(+ 왼쪽, -1..1), 목 동작, 이름] ----
+const PLAN = [
+  [14, 1, 0, 'walk', '전진'],
+  [10, 0, 1, 'walk', '왼쪽으로 돌기'],
+  [10, 1, 0, 'walk', '전진'],
+  [6, 0, 0, 'graze', '풀 뜯기'],
+  [8, -1, 0, 'walk', '후진'],
+  [6, 0, 0, 'look', '두리번'],
+];
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+function phase(u) {                 // u(0..1) → [앞뒤 -1..1, 들기 0..1]
+  u = ((u % 1) + 1) % 1;
+  if (u < SWING) { const s = u / SWING; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; } // 공중: 뒤→앞으로 들어 옮김
+  return [1 - 2 * (u - SWING) / (1 - SWING), 0];                                                 // 지면: 앞→뒤로 밀어 몸을 전진
+}
+function planAt(t) {
+  const total = PLAN.reduce((a, p) => a + p[0], 0);
+  let tt = t % total;
+  for (const p of PLAN) { if (tt < p[0]) return p; tt -= p[0]; }
+  return PLAN[0];
+}
+// 목 목표 자세: 걸을 때는 도는 쪽을 보고 걸음에 맞춰 살짝 끄덕임
+function neckTarget(mode, t, w) {
+  if (mode === 'graze') { const n = NECK.graze.slice(); n[5] += 0.25 * Math.max(0, Math.sin(2 * Math.PI * t / 1.2)); return n; } // 오물오물
+  if (mode === 'tuck') return NECK.tuck;
+  if (mode === 'look') { const n = NECK.up.slice(); n[0] = 0.6 * Math.sin(2 * Math.PI * t / 5); n[4] = 0.4 * Math.sin(2 * Math.PI * t / 5 + 0.6); return n; }
+  const n = NECK.stand.slice();
+  n[0] = clamp(0.5 * w + 0.15 * Math.sin(2 * Math.PI * t / 7), -0.6, 0.6);   // 목: 도는 쪽 + 천천히 두리번
+  n[4] = clamp(0.3 * w, -0.5, 0.5);                                          // 머리도 같은 쪽으로
+  n[5] += 0.06 * Math.sin(4 * Math.PI * t / PERIOD);                         // 걸음마다 끄덕
+  return n;
+}
+
+let v = 0, w = 0, last = 0, shown = '', neck = NECK.stand.slice();
+function control(model, data, t) {
+  if (model.nu !== 27) return;      // 이 육지거북 모델(액추에이터 27개)이 아니면 아무것도 하지 않음
+  if (t < last) { v = 0; w = 0; shown = ''; neck = NECK.stand.slice(); }   // 리셋됨
+  const dt = Math.max(0, t - last); last = t;
+
+  // 목표 명령: 키보드 또는 자동 데모 (처음 1초는 서서 자세 잡기)
+  let tv, tw, mode, name;
+  if (keys.used) {
+    tv = (keys.w ? 1 : 0) - (keys.s ? 1 : 0);
+    tw = (keys.a ? 1 : 0) - (keys.d ? 1 : 0);
+    mode = keys.q ? 'tuck' : keys.e ? 'graze' : 'walk';
+    if (mode !== 'walk') { tv = 0; tw = 0; }
+    name = '키보드';
+  } else {
+    [, tv, tw, mode, name] = planAt(Math.max(0, t - 1));
+    if (t < 1) { tv = 0; tw = 0; mode = 'walk'; }
+  }
+  const a = 1 - Math.exp(-dt / SMOOTH);
+  v += (tv - v) * a; w += (tw - w) * a;
+
+  // 다리별 보폭 배율: 왼쪽 = 전진 - 회전, 오른쪽 = 전진 + 회전 (제자리 회전은 좌우가 반대로 걸음)
+  const kL = clamp(v - w, -1, 1), kR = clamp(v + w, -1, 1);
+  const amp = Math.max(Math.abs(kL), Math.abs(kR));  // 걸음 크기 (0이면 그냥 서 있음)
+  const u0 = t / PERIOD;
+  const sway = Math.sin(2 * Math.PI * (u0 - SWAY_LEAD)) * amp; // + = 몸을 오른쪽으로 (왼다리를 드는 동안)
+
+  const c = STAND.slice();
+  for (const leg in LEG) {
+    const [i, side, kind] = LEG[leg];
+    const [fwd, lift0] = phase(u0 + OFFSET[leg]);
+    const f = fwd * (side > 0 ? kL : kR), l = lift0 * amp;
+    const shift = -side * G.sway * sway;   // 왼다리는 펴고 오른다리는 굽혀 몸을 오른쪽으로 (반대도 마찬가지)
+    if (kind === 'front') {
+      c[i] += G.frontYaw * f;
+      c[i + 1] += G.frontPro * f;
+      c[i + 2] += G.frontLift * l;
+      c[i + 4] += G.elbowLift * l + shift;
+    } else {
+      c[i] += G.hindPro * f;
+      c[i + 1] += G.hindLift * l;
+      c[i + 3] += G.kneeLift * l + shift;
+    }
+  }
+  // 목·머리: 목표 자세로 부드럽게 (0.4 s 시간 상수)
+  const nt = neckTarget(mode, t, w), b = 1 - Math.exp(-dt / 0.4);
+  for (let k = 0; k < 6; k++) { neck[k] += (nt[k] - neck[k]) * b; c[21 + k] = neck[k]; }
+
+  for (let k = 0; k < 27; k++) {
+    const lo = model.actuator_ctrlrange[2 * k], hi = model.actuator_ctrlrange[2 * k + 1];
+    data.ctrl[k] = clamp(c[k], lo, hi);
+  }
+  if (name !== shown) { shown = name; console.log('육지거북: ' + name + ' (t=' + t.toFixed(1) + 's)'); }
+}`,
+  },
   tt_keys: {
     label: '궤도 거북이: 키보드 조종',
     code: TT_CORE + `
