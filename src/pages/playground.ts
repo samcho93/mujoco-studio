@@ -6,6 +6,7 @@ import { compileWorkspace, errorBanner } from './common';
 import { Names, MjModel, MjData, INTEGRATORS, JNT_NAMES } from '../core/mujoco';
 import { LiveChart } from '../ui/chart';
 import { CodeEditor } from '../ui/codeEditor';
+import { NEW_SCRIPT } from '../data/starters';
 import { download } from '../core/files';
 import { setThumbProvider } from '../core/actions';
 import { thumb } from './viewer';
@@ -227,6 +228,7 @@ export const playgroundPage: Page = {
         motionLog = [];
         script = compileControl(code, model!, (msg) => { motionLog.push(msg); if (motionLog.length > 60) motionLog.shift(); motionUI?.log(); });
         active = { code, label, kind, id };
+        if (kind !== 'tab') showInTab(code, (kind === 'motion' ? '🎬 동작: ' : '📜 내 스크립트: ') + label, true);
         if (!view.running) { view.running = true; syncTransport(); }
         motionUI?.refresh(); syncScriptTab();
         return true;
@@ -246,6 +248,33 @@ export const playgroundPage: Page = {
       syncCtrl(true); motionUI?.refresh(); syncScriptTab();
     };
     let syncScriptTab = () => {};
+    // ---------- 스크립트 탭 내용: 모델마다 따로, 선택한 동작을 따라감 ----------
+    const curMotions = (): Motion[] => (model ? motionsFor(model, (i) => names.actuator(i), workspace.source) : []);
+    const draftKey = () => workspace.source || 'ws:' + workspace.name;
+    const readDrafts = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem('pgScripts') || '{}'); } catch { return {}; } };
+    const writeDraft = (code: string | null) => {
+      const d = readDrafts(), k = draftKey();
+      delete d[k];
+      if (code != null) d[k] = code;
+      const ks = Object.keys(d); for (const x of ks.slice(0, Math.max(0, ks.length - 40))) delete d[x];   // 최근 40개 모델만
+      try { localStorage.setItem('pgScripts', JSON.stringify(d)); } catch { /* 용량 초과 무시 */ }
+    };
+    /** 스크립트 탭을 열 때 보여 줄 코드: 실행 중인 동작 > 이 모델에서 직접 고친 코드 > 이 모델의 첫 동작 > 이 모델용 시작 코드 */
+    const defaultTab = (): { code: string; label: string } => {
+      if (active) return { code: active.code, label: active.kind === 'tab' ? '✏ 직접 작성 (실행 중)' : (active.kind === 'motion' ? '🎬 동작: ' : '📜 내 스크립트: ') + active.label };
+      const dr = readDrafts()[draftKey()];
+      if (dr) return { code: dr, label: '✏ 이 모델에서 직접 고친 스크립트' };
+      const mo = curMotions()[0];
+      if (mo) return { code: mo.code, label: '🎬 동작: ' + mo.name + ' (이 모델의 첫 동작)' };
+      return { code: NEW_SCRIPT(model ? Array.from({ length: model.nu }, (_, i) => names.actuator(i)) : []), label: '📄 이 모델용 시작 코드' };
+    };
+    let tabEd: CodeEditor | null = null, tabSrc: HTMLElement | null = null;
+    /** 스크립트 탭에 코드를 띄움 (탭이 아직 안 만들어졌으면 만들 때 defaultTab 이 같은 코드를 고름) */
+    const showInTab = (code: string, label: string, fromMotion = false) => {
+      if (fromMotion) writeDraft(null);              // 동작을 고르면 그 동작이 탭의 기준이 됨
+      if (tabEd) { tabEd.value = code; tabEd.setError(-1); }
+      if (tabSrc) tabSrc.textContent = label;
+    };
     const myScripts = () => [...workspace.files.keys()].filter(isScriptPath).sort().map((p) => ({ path: p, code: workspace.readText(p), ...scriptMeta(workspace.readText(p), p.replace(/^.*\//, '').replace(/\.js$/i, '')) }));
     const buildMotions = () => {
       const m = model!;
@@ -404,7 +433,11 @@ export const playgroundPage: Page = {
     // ---------- script ----------
     const buildScript = () => {
       const host = h('div', { class: 'script-ed' });
-      const ed = new CodeEditor(host, localStorage.getItem('pgScript') || SCRIPT_TEMPLATES.sine.code, 'js');
+      const first = defaultTab();
+      const ed = new CodeEditor(host, first.code, 'js');
+      tabEd = ed;
+      tabSrc = h('span', { class: 'script-src', tip: '지금 에디터에 보이는 코드가 어디서 왔는지. 제어 탭에서 동작을 고르면 그 동작의 코드로 바뀝니다' }, first.label);
+      ed.onChange = (v) => { writeDraft(v); if (tabSrc && !tabSrc.textContent!.startsWith('✏')) tabSrc.textContent = '✏ 수정함 — ' + tabSrc.textContent; };
       let edH = parseFloat(localStorage.getItem('pgScriptH') || '') || 300;
       const applyEdH = () => { edH = Math.max(140, Math.min(window.innerHeight * 0.9, edH)); host.style.height = `${edH}px`; };
       applyEdH();
@@ -417,7 +450,6 @@ export const playgroundPage: Page = {
       scriptErr = h('div', { class: 'script-err' });
       const status = h('span', { class: 'badge' }, '꺼짐');
       const run = () => {
-        localStorage.setItem('pgScript', ed.value);
         scriptErr.textContent = '';
         if (startScript(ed.value, '스크립트 탭', 'tab', 'tab', false)) toast('컨트롤러 스크립트를 적용했습니다', 'ok', 1500);
         else scriptErr.textContent = '오류 — 위 알림을 확인하세요';
@@ -439,13 +471,22 @@ export const playgroundPage: Page = {
         toast(`${path} 에 저장했습니다 — 제어 탭의 "내 스크립트"에 나타납니다`, 'ok', 3000);
       };
       ed.onSave = run;
-      const tpl = h('select', { class: 'input' }, h('option', { value: '' }, '예제 템플릿…'), ...Object.entries(SCRIPT_TEMPLATES).map(([k, v]) => h('option', { value: k }, v.label))) as HTMLSelectElement;
-      tpl.onchange = () => { if (tpl.value) { ed.value = SCRIPT_TEMPLATES[tpl.value].code; tpl.value = ''; } };
+      const mos = curMotions();
+      const tpl = h('select', { class: 'input' }, h('option', { value: '' }, '코드 불러오기…'),
+        mos.length ? h('optgroup', { label: '이 모델의 동작' }, ...mos.map((mo) => h('option', { value: 'm:' + mo.id }, '🎬 ' + mo.name))) : null,
+        h('optgroup', { label: '일반 예제' }, ...Object.entries(SCRIPT_TEMPLATES).map(([k, v]) => h('option', { value: k }, v.label)))) as HTMLSelectElement;
+      tpl.onchange = () => {
+        const v = tpl.value; tpl.value = '';
+        if (!v) return;
+        if (v.startsWith('m:')) { const mo = mos.find((x) => x.id === v.slice(2)); if (mo) { showInTab(mo.code, '🎬 동작: ' + mo.name); writeDraft(null); } }
+        else { showInTab(SCRIPT_TEMPLATES[v].code, '📄 일반 예제: ' + SCRIPT_TEMPLATES[v].label); writeDraft(ed.value); }
+      };
       syncScriptTab();
       return h('div', null, panel('컨트롤러 스크립트', 'playground-script',
         h('p', { class: 'small muted' }, h('code', null, 'function control(model, data, t)'), ' 가 매 물리 스텝마다 호출됩니다. data.ctrl[i] 에 쓰거나 ', h('code', null, "sim.set('이름', 값)"), ' 처럼 이름으로 제어하세요. Ctrl+S = 적용'),
         h('div', { class: 'row gap wrap' }, h('button', { class: 'btn primary small', onclick: run }, '▶ 적용'), h('button', { class: 'btn small', onclick: stop }, '■ 중지'), tpl,
           h('button', { class: 'btn small', tip: '워크스페이스의 scripts/ 폴더에 저장합니다. 제어 탭의 "내 스크립트" 버튼으로 실행하고, MJCF 에디터에서 편집할 수 있습니다', onclick: saveMine }, '💾 내 스크립트로 저장'), status),
+        h('div', { class: 'small muted script-src-row' }, '코드: ', tabSrc),
         host, grip, scriptErr));
     };
     let stopScriptUI: (msg: string) => void = () => stopScript();
@@ -510,6 +551,7 @@ export const playgroundPage: Page = {
     const load = (keepCam = false, reason = '') => {
       clear(msg);
       tabCache.clear();
+      tabEd = null; tabSrc = null;
       const r = compileWorkspace();
       if (r.error) { msg.appendChild(errorBanner(r.error)); view.setModel(null); model = null; clear(tabsBody); return; }
       const wasRunning = view.running;

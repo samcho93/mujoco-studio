@@ -385,3 +385,5 @@ table.kv.ref td { white-space: normal; padding-bottom: 6px; }
 .split-h { height: 7px; margin: 2px 0 4px; cursor: row-resize; border-radius: 3px; background: var(--line); touch-action: none; position: relative; }
 .split-h::after { content: ''; position: absolute; left: 50%; top: 2px; width: 28px; height: 3px; margin-left: -14px; border-radius: 2px; background: var(--fg2); opacity: .5; }
 .split-v:hover, .split-h:hover { background: var(--accent); }
+.script-src-row { margin: 6px 0 4px; }
+.script-src { color: var(--fg); font-weight: 600; }
