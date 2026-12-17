@@ -9,6 +9,8 @@ import { Viewport } from '../core/viewport';
 import { MjScene } from '../core/mjscene';
 import { compileXML, mj } from '../core/mujoco';
 import { idb } from '../core/db';
+import { MOTION_SETS } from '../data/motions';
+const motionCount = (id: string) => MOTION_SETS.find((m) => m.assets.includes(id))?.motions.length ?? 0;
 
 // ---------- thumbnail renderer (shared offscreen viewport) ----------
 let thumbVp: Viewport | null = null;
@@ -100,6 +102,7 @@ export const libraryPage: Page = {
             h('p', null, a.description),
             h('div', { class: 'tags' }, ...a.tags.map((t) => h('span', { class: 'tag' }, t))),
             h('div', { class: 'feat small muted', tip: '이 모델에서 배울 수 있는 MJCF 기능' }, '🧩 ' + a.features.join(' · ')),
+            motionCount(a.id) ? h('div', { class: 'small', tip: '플레이그라운드 제어 탭의 🎬 동작 버튼으로 바로 실행할 수 있는 연속 동작' }, `🎬 동작 ${motionCount(a.id)}개: ` + MOTION_SETS.find((m) => m.assets.includes(a.id))!.motions.map((m) => m.name).join(' · ')) : null,
             a.hosted ? h('div', { class: 'small muted', tip: '처음 열 때 한 번 받고, 이후에는 브라우저 캐시에서 바로 엽니다' }, `⬇ 메시·텍스처 파일 ${a.hosted.size} (처음 한 번 다운로드)`) : null),
           h('div', { class: 'ac-actions' },
             h('button', { class: 'btn small primary', onclick: () => openAsset(a, 'playground') }, '▶ 시뮬레이션'),

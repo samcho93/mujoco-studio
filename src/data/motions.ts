@@ -1,0 +1,1473 @@
+// 에셋 라이브러리 모델별 '동작' 스크립트 (플레이그라운드의 🎬 동작 버튼으로 실행, 코드는 화면에 보이지 않음).
+// 각 스크립트는 scriptRuntime 의 compileControl 로 실행된다: control(model, data, t) + 전역 sim 도우미.
+// 모델 판별은 액추에이터 이름과 개수로 한다 (라이브러리에서 연 모델을 수정·저장한 뒤에도 그대로 동작).
+// 검증: node tools/validate-motions.mjs
+
+export interface Motion { id: string; name: string; desc: string; keys?: string; code: string }
+export interface MotionSet { assets: string[]; nu: number; acts: string[]; motions: Motion[] }
+
+const TORTOISE_CORE = `// ===== 로봇 거북이 공통 걸음 엔진 (두 거북이 모델 모두: 액추에이터 15개, 같은 순서) =====
+// 액추에이터: 앞왼(yaw,pitch,elbow) 앞오른(…) 뒤왼(yaw,pitch,knee) 뒤오른(…) 목(yaw,pitch,extend)
+const IDX = { front_l: 0, front_r: 3, hind_l: 6, hind_r: 9 };
+const LATERAL = { hind_l: 0.0, front_l: 0.25, hind_r: 0.5, front_r: 0.75 }; // 한 번에 한 다리 (느리고 안정)
+const TROT = { front_l: 0.0, hind_r: 0.0, front_r: 0.5, hind_l: 0.5 };       // 대각선 두 다리씩 (빠름)
+
+// 걸음 정의: stride = 다리별 보폭 배율(+ 앞으로, - 뒤로, 0 제자리), period 주기(s), swing 공중 비율
+function gait(stride, opt = {}) {
+  if (typeof stride === 'number') stride = { front_l: stride, front_r: stride, hind_l: stride, hind_r: stride };
+  return { stride, period: opt.period ?? 4.0, swing: opt.swing ?? 0.25, offset: opt.offset ?? LATERAL, lift: opt.lift ?? 1.0 };
+}
+const WALK = gait(1), BACK = gait(-1);
+const TROT_FWD = gait(1, { period: 2.0, swing: 0.45, offset: TROT });
+const TURN_LEFT = gait({ front_l: -1, hind_l: -1, front_r: 1, hind_r: 1 }, { period: 2.0, swing: 0.45, offset: TROT });
+const TURN_RIGHT = gait({ front_l: 1, hind_l: 1, front_r: -1, hind_r: -1 }, { period: 2.0, swing: 0.45, offset: TROT });
+
+function phase(u, swing) {          // [앞뒤 -1..1, 들기 0..1]
+  u = ((u % 1) + 1) % 1;
+  if (u < swing) { const s = u / swing; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; }
+  return [1 - 2 * (u - swing) / (1 - swing), 0];
+}
+// 네 다리 제어값 쓰기. amp(0..1)로 걸음 전체 크기를 키우고 줄임
+function legs(ctrl, t, g, amp) {
+  for (const leg in IDX) {
+    const i = IDX[leg], side = leg.endsWith('_l') ? 1 : -1;
+    const [fwd, lift] = phase(t / g.period + g.offset[leg], g.swing);
+    const k = g.stride[leg] * amp, L = g.lift * amp;
+    if (leg.startsWith('front')) {
+      ctrl[i] = -side * 0.30 * fwd * k;          // 어깨 yaw: 발 앞뒤
+      ctrl[i + 1] = -0.40 * lift * L;            // 어깨 pitch: 위팔 들기
+      ctrl[i + 2] = 0.40 * lift * L;             // 팔꿈치: 아래팔 수직 유지
+    } else {
+      ctrl[i] = -side * 0.15 * fwd * k;          // 고관절 yaw (보조)
+      ctrl[i + 1] = -0.40 * lift * L;            // 고관절 pitch: 넓적다리 들기
+      ctrl[i + 2] = 0.35 * fwd * k + 0.40 * lift * L; // 무릎: 기둥 앞뒤 + 수직 유지
+    }
+  }
+}
+// 목: yaw 진폭·주기, 끄덕임, 넣고 빼기(-0.07 = 쏙 들어감 .. 0.02)
+function neck(ctrl, t, look = 0.25, lookT = 9, extend = 0, pitch = 0) {
+  ctrl[12] = look * Math.sin(2 * Math.PI * t / lookT);
+  ctrl[13] = pitch + 0.10 * Math.sin(2 * Math.PI * t / 4);
+  ctrl[14] = extend;
+}
+// 움츠리기 k(0..1): 네 다리를 모두 들어 배를 바닥에 내리고 목을 집어넣음
+function crouch(ctrl, k) {
+  for (const leg in IDX) { const i = IDX[leg]; ctrl[i] = 0; ctrl[i + 1] = -0.55 * k; ctrl[i + 2] = 0.55 * k; }
+  ctrl[12] = 0; ctrl[13] = 0.35 * k; ctrl[14] = -0.07 * k;
+}
+const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+
+// 동작 순서표 실행: [{dur, gait} | {dur, look, lookT} | {dur, crouch: 1}], 구간 경계에서 1초씩 부드럽게 멈춤
+function runPlan(ctrl, t, plan, loop = true) {
+  const total = plan.reduce((a, p) => a + p.dur, 0);
+  let tt = loop ? t % total : Math.min(t, total - 1e-6), p = plan[0];
+  for (p of plan) { if (tt < p.dur) break; tt -= p.dur; }
+  if (p.crouch) { crouch(ctrl, p.crouch * smooth(Math.min(tt / 1.5, (p.dur - tt) / 1.5))); return p; }
+  legs(ctrl, tt, p.gait ?? WALK, p.gait ? smooth(Math.min(tt, p.dur - tt)) : 0);
+  neck(ctrl, tt, p.look ?? 0.25, p.lookT ?? 9);
+  return p;
+}
+// ===== 엔진 끝 =====
+`;
+
+const TRACK_CORE = `// ===== 궤도형 구동부 공통 도우미 =====
+// 액추에이터: 0 = left_drive, 1 = right_drive (궤도 속도 rad/s, -12..12)
+// 센서: sensordata[0..2] 차체 위치, [3..5] 차체 속도(차체 기준, [3]=전진), [6..8] 자이로(rad/s), [9],[10] 좌/우 궤도 속도
+const R = 0.135, MAXW = 12, TRACK = 0.72;          // 바퀴 반지름, 최대 궤도 속도, 유효 궤도 간격
+const yaw = (q) => Math.atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] * q[5] + q[6] * q[6])); // qpos[3..6] 쿼터니언
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+// 원하는 전진 속도 v(m/s)와 회전 속도 w(rad/s, + = 왼쪽)를 좌/우 궤도 속도로 바꿔 넣음 (차동 조향)
+function drive(data, v, w) {
+  let l = (v - w * TRACK / 2) / R, r = (v + w * TRACK / 2) / R;
+  const s = Math.max(1, Math.abs(l) / MAXW, Math.abs(r) / MAXW);
+  data.ctrl[0] = l / s; data.ctrl[1] = r / s;
+}
+// 시뮬레이션을 리셋하면(t가 줄어들면) 상태 변수를 초기화하기 위한 도우미
+let _lastT = -1;
+const wasReset = (t) => { const r = t < _lastT; _lastT = t; return r; };
+// ===== 도우미 끝 =====
+`;
+
+
+const TT_CORE = TORTOISE_CORE + `
+// ===== 궤도 거북이 도우미: 액추에이터 0..14 = 다리·목(위 엔진), 15 = left_drive, 16 = right_drive (rad/s, -11..11)
+// 다리 서보의 0점은 '살짝 접어 든 자세'라 걸음 동작을 그대로 줘도 발이 땅에 닿지 않습니다 (배 아래 궤도로 이동).
+const TR = 0.031, TMAXW = 11, TTRACK = 0.42;    // 바퀴 반지름, 최대 궤도 속도, 유효 궤도 간격(미끄럼 포함)
+const yaw = (q) => Math.atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] * q[5] + q[6] * q[6]));
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+function drive(data, v, w) {                     // v m/s (+ 앞), w rad/s (+ 왼쪽)
+  let l = (v - w * TTRACK / 2) / TR, r = (v + w * TTRACK / 2) / TR;
+  const s = Math.max(1, Math.abs(l) / TMAXW, Math.abs(r) / TMAXW);
+  data.ctrl[15] = l / s; data.ctrl[16] = r / s;
+}
+// 실제 이동에 맞춘 다리 흉내: 전진·후진·회전 속도에 따라 걸음 종류와 빠르기를 고름
+const STEP_V = 0.12;                             // 이 속도(m/s)에서 걸음 한 주기 = gait.period
+let _ph = 0, _lt = 0;
+function mimic(data, t, v, w) {
+  const dt = Math.max(0, Math.min(0.05, t - _lt)); _lt = t;
+  const turn = Math.abs(w) * TTRACK / 2, mag = Math.max(Math.abs(v), turn);
+  const g = Math.abs(v) >= turn ? (v >= 0 ? TROT_FWD : gait(-1, { period: 2.0, swing: 0.45, offset: TROT })) : (w > 0 ? TURN_LEFT : TURN_RIGHT);
+  _ph += dt * Math.min(2.5, mag / STEP_V);
+  legs(data.ctrl, _ph * g.period / 2, g, Math.min(1, mag / 0.04));
+}
+let _lastT = -1;
+const wasReset = (t) => { const r = t < _lastT; _lastT = t; if (r) { _ph = 0; _lt = 0; } return r; };
+// ===== 도우미 끝 =====
+`;
+
+const L: Record<string, { label: string; code: string }> = {
+  tracked: {
+    label: '궤도 차량 주행',
+    code: `// 궤도형 구동부: 좌/우 궤도 속도(rad/s)로 차동 조향합니다.
+// 액추에이터 0 = left_drive, 1 = right_drive (범위 -12..12, 1 rad/s ≈ 0.135 m/s)
+// 직진 → 턱 넘기 → 제자리 회전 → 경사로 오르기 순서로 달립니다.
+const plan = [
+  // [지속 시간(s), 왼쪽, 오른쪽]
+  [1.0, 0, 0],      // 정지
+  [5.0, 7, 7],      // 직진: 턱과 경사로를 넘음
+  [1.5, 0, 0],
+  [2.0, 6, -6],     // 제자리 오른쪽 회전
+  [3.0, 7, 4],      // 왼쪽으로 크게 돌기
+  [2.0, -6, -6],    // 후진
+];
+const total = plan.reduce((a, p) => a + p[0], 0);
+
+function control(model, data, t) {
+  if (model.nu !== 2) return;      // 궤도형 구동부가 아니면 아무것도 하지 않음
+  let tt = t % total, i = 0;
+  while (tt > plan[i][0]) { tt -= plan[i][0]; i++; }
+  data.ctrl[0] = plan[i][1];
+  data.ctrl[1] = plan[i][2];
+}`,
+  },
+  track_keys: {
+    label: '궤도 차량: 키보드 조종',
+    code: TRACK_CORE + `
+// 키보드로 직접 운전합니다. (뷰 화면을 한 번 클릭한 뒤)
+//   W / S : 전진 / 후진      A / D : 왼쪽 / 오른쪽 회전      Shift : 빠르게
+// 화살표 →, Space, F 키는 플레이그라운드 단축키(한 단계 / 재생 / 화면 맞춤)라 쓰지 않습니다.
+const SPEED = 0.6, FAST = 1.4, TURN = 1.6;   // m/s, m/s, rad/s
+const ACCEL = 2.0;                            // 가속 정도 (클수록 즉각 반응)
+// 키보드 상태는 실행기(sim.key)가 관리합니다 — 3D 뷰를 한 번 클릭한 뒤 누르세요
+const keys = new Proxy({}, { get: (_, k) => (k === 'used' ? sim.keyUsed : sim.key(String(k))) });
+let v = 0, w = 0, last = 0;
+function control(model, data, t) {
+  if (model.nu !== 2) return;
+  if (wasReset(t)) { v = 0; w = 0; }
+  const dt = Math.max(0, t - last); last = t;
+  const tv = ((keys.w ? 1 : 0) - (keys.s ? 1 : 0)) * (keys.shift ? FAST : SPEED);
+  const tw = ((keys.a ? 1 : 0) - (keys.d ? 1 : 0)) * TURN;
+  const a = 1 - Math.exp(-ACCEL * dt * 3);
+  v += (tv - v) * a; w += (tw - w) * a;
+  drive(data, v, w);
+}`,
+  },
+  track_waypoints: {
+    label: '궤도 차량: 웨이포인트 따라가기',
+    code: TRACK_CORE + `
+// 차체 위치·방향(qpos)으로 목표 지점까지의 방향 오차를 계산해 따라갑니다 (비례 제어).
+// 오차가 크면 먼저 제자리에서 돌고, 어느 정도 맞으면 전진합니다. POINTS 를 바꿔 경로를 만들어 보세요.
+const POINTS = [[0, -2], [-2, -2], [-2, 0], [0, 0]];   // 2 m 사각형 (장애물 없는 쪽)
+const SPEED = 0.6, TOL = 0.25, KP = 2.5;
+let i = 0;
+function control(model, data, t) {
+  if (model.nu !== 2) return;
+  if (wasReset(t)) i = 0;
+  const q = data.qpos, x = q[0], y = q[1], th = yaw(q);
+  let [gx, gy] = POINTS[i], dist = Math.hypot(gx - x, gy - y);
+  if (dist < TOL) { i = (i + 1) % POINTS.length; [gx, gy] = POINTS[i]; dist = Math.hypot(gx - x, gy - y); sim.log('웨이포인트 ' + i + ' → (' + gx + ', ' + gy + ')'); }
+  const err = wrap(Math.atan2(gy - y, gx - x) - th);
+  const v = Math.abs(err) > 0.5 ? 0 : SPEED * Math.cos(err) * Math.min(1, dist / 0.6 + 0.2);
+  drive(data, v, clamp(KP * err, -1.5, 1.5));
+}`,
+  },
+  track_heading: {
+    label: '궤도 차량: 직진 유지 (자이로 보정)',
+    code: TRACK_CORE + `
+// 실제 로봇처럼 왼쪽 모터가 15% 약하다고 가정합니다(MISMATCH). 그대로 두면 왼쪽으로 휘지만,
+// 방향(yaw)과 자이로 각속도로 바로잡아(PD 제어) x축 차선을 따라 곧게 달립니다.
+// CLOSED_LOOP = false 로 바꾸면 보정 없이 달려 10초에 약 1 m 옆으로 벗어나는 것을 비교할 수 있습니다.
+const CLOSED_LOOP = true, MISMATCH = 0.85;
+const SPEED = 0.8, KP = 3.0, KD = 0.3, LANE_K = 1.0;  // LANE_K: y=0 차선으로 돌아오는 정도
+function control(model, data, t) {
+  if (model.nu !== 2) return;
+  const q = data.qpos, th = yaw(q);
+  const ref = CLOSED_LOOP ? clamp(-LANE_K * q[1], -0.5, 0.5) : 0;   // 옆으로 밀리면 차선 쪽을 향함
+  const w = CLOSED_LOOP ? KP * wrap(ref - th) - KD * data.sensordata[8] : 0;
+  drive(data, t < 0.5 ? 0 : SPEED, w);
+  data.ctrl[0] *= MISMATCH;   // 약한 왼쪽 모터 (외란)
+}`,
+  },
+  track_cruise: {
+    label: '궤도 차량: 정속 주행 (속도 PI 제어)',
+    code: TRACK_CORE + `
+// 경사로를 오르거나 턱을 넘을 때 속도가 떨어지지 않도록, 실제 전진 속도(센서)를 재서 궤도 속도를 보정합니다.
+//   궤도 속도 = 목표/R (앞먹임) + KP·오차 + KI·∫오차
+// 그래프 패널에서 chassis_vel 의 첫 값을 띄워 목표 속도와 비교해 보세요. KI = 0 으로 두면 오르막에서 처집니다.
+const TARGET = 0.5, KP = 8, KI = 6;
+let integ = 0, last = 0, lastLog = 0;
+function control(model, data, t) {
+  if (model.nu !== 2) return;
+  if (wasReset(t)) { integ = 0; last = 0; lastLog = 0; }
+  const dt = Math.max(0, t - last); last = t;
+  const vx = data.sensordata[3], e = TARGET - vx;
+  integ = clamp(integ + e * dt, -8 / Math.max(KI, 1e-6), 8 / Math.max(KI, 1e-6));   // 적분 포화 방지
+  const u = TARGET / R + KP * e + KI * integ;
+  const steer = -3 * wrap(yaw(data.qpos));                                   // 방향은 x축 유지
+  const s = steer * TRACK / 2 / R;
+  data.ctrl[0] = clamp(u - s, -MAXW, MAXW); data.ctrl[1] = clamp(u + s, -MAXW, MAXW);
+  if (t - lastLog > 1) { lastLog = t; sim.log('t=' + t.toFixed(1) + ' 속도 ' + vx.toFixed(2) + ' m/s (목표 ' + TARGET + ')'); }
+}`,
+  },
+  track_slalom: {
+    label: '궤도 차량: 슬라럼',
+    code: TRACK_CORE + `
+// 목표 방향을 사인파로 흔들고 그 방향을 따라가게 해서(방향 비례 제어) 좌우로 S자를 그리며 달립니다.
+// 회전 속도를 직접 사인파로 주면 평균 방향이 한쪽으로 쏠리지만, 방향을 목표로 주면 축을 따라 갑니다.
+const SPEED = 0.6, AMP = 0.6, PERIOD = 5;   // 진폭(rad), 한 번 왕복 시간(s)
+function control(model, data, t) {
+  if (model.nu !== 2) return;
+  const ref = AMP * Math.sin(2 * Math.PI * t / PERIOD) * Math.min(1, t / 3);
+  drive(data, SPEED, 3 * wrap(ref - yaw(data.qpos)) - 0.2 * data.sensordata[8]);
+}`,
+  },
+  tortoise: {
+    label: '로봇 거북이 걷기',
+    code: `// 에셋 라이브러리의 "로봇 거북이"용 걷기 컨트롤러 (영상과 같은 측면순서 걸음)
+// 한 번에 다리 하나만 들고, 순서: 왼뒤 → 왼앞 → 오른뒤 → 오른앞, 한 주기 4초
+const PERIOD = 4.0, SWING = 0.25;
+const OFFSET = { hind_l: 0.0, front_l: 0.25, hind_r: 0.5, front_r: 0.75 };
+const FRONT_STRIDE = 0.30, FRONT_LIFT = 0.40;   // 앞다리: 어깨 yaw 진폭, 들기
+const HIND_STRIDE = 0.35, HIND_YAW = 0.15, HIND_LIFT = 0.40; // 뒷다리: 무릎(기둥) 진폭, yaw 보조, 들기
+// 액추에이터 순서: 앞왼(yaw,pitch,elbow) 앞오른(…) 뒤왼(yaw,pitch,knee) 뒤오른(…) 목(yaw,pitch,extend)
+const IDX = { front_l: 0, front_r: 3, hind_l: 6, hind_r: 9 };
+
+function phase(t, leg) {           // [앞뒤 -1..1, 들기 0..1]
+  const u = ((t / PERIOD) + OFFSET[leg]) % 1;
+  if (u < SWING) { const s = u / SWING; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; }
+  const s = (u - SWING) / (1 - SWING);
+  return [1 - 2 * s, 0];
+}
+
+function control(model, data, t) {
+  if (model.nu !== 15) return;     // 로봇 거북이 모델이 아니면 아무것도 하지 않음
+  const ramp = Math.min(1, t / 1.5);
+  for (const leg of ['front_l', 'front_r']) {
+    const side = leg.endsWith('_l') ? 1 : -1, [fwd, lift] = phase(t, leg), i = IDX[leg];
+    data.ctrl[i] = -side * FRONT_STRIDE * fwd * ramp;  // 어깨 yaw: 발 앞뒤
+    data.ctrl[i + 1] = -FRONT_LIFT * lift * ramp;      // 어깨 pitch: 위팔 들기
+    data.ctrl[i + 2] = FRONT_LIFT * lift * ramp;       // 팔꿈치: 아래팔 수직 유지
+  }
+  for (const leg of ['hind_l', 'hind_r']) {
+    const side = leg.endsWith('_l') ? 1 : -1, [fwd, lift] = phase(t, leg), i = IDX[leg];
+    data.ctrl[i] = -side * HIND_YAW * fwd * ramp;                     // 고관절 yaw: 보조
+    data.ctrl[i + 1] = -HIND_LIFT * lift * ramp;                       // 고관절 pitch: 넓적다리 들기
+    data.ctrl[i + 2] = (HIND_STRIDE * fwd + HIND_LIFT * lift) * ramp;  // 무릎: 기둥 앞뒤 + 수직 유지
+  }
+  data.ctrl[12] = 0.25 * Math.sin(2 * Math.PI * t / 9);      // 고개 두리번
+  data.ctrl[13] = 0.10 * Math.sin(2 * Math.PI * t / PERIOD); // 끄덕임
+  data.ctrl[14] = 0;                                         // 목 넣고 빼기 (-0.07..0.02)
+}`,
+  },
+  tortoise_back: {
+    label: '로봇 거북이: 뒤로 걷기',
+    code: TORTOISE_CORE + `
+// 보폭 배율을 음수로 주면 같은 걸음 순서로 뒷걸음질합니다. (20초에 약 0.5 m)
+function control(model, data, t) {
+  if (model.nu !== 15) return;
+  legs(data.ctrl, t, BACK, Math.min(1, t / 1.5));
+  neck(data.ctrl, t, 0.15, 6, -0.03);   // 조심스럽게 목을 조금 넣고 뒤로
+}`,
+  },
+  tortoise_turn: {
+    label: '로봇 거북이: 제자리 회전',
+    code: TORTOISE_CORE + `
+// 왼쪽 다리는 뒤로, 오른쪽 다리는 앞으로 밀어 그 자리에서 돕니다 (대각 걸음, 약 8~9°/s).
+// 다리 관절 구조상 완전한 제자리는 아니고, 몸이 반지름 약 0.3 m의 작은 원을 그리며 돕니다.
+// DIR = 1 이면 왼쪽(반시계), -1 이면 오른쪽(시계) 회전
+const DIR = 1;
+function control(model, data, t) {
+  if (model.nu !== 15) return;
+  legs(data.ctrl, t, DIR > 0 ? TURN_LEFT : TURN_RIGHT, Math.min(1, t / 1.5));
+  neck(data.ctrl, t, 0, 9, 0, 0);
+  data.ctrl[12] = 0.35 * DIR;           // 도는 쪽으로 고개를 돌림
+}`,
+  },
+  tortoise_curve: {
+    label: '로봇 거북이: 원 그리며 걷기',
+    code: TORTOISE_CORE + `
+// 안쪽 다리 보폭을 줄이면 그쪽으로 휘어 걷습니다. INNER = 안쪽 보폭 배율 (1 = 직진, 0 = 급회전)
+const INNER = 0.3, LEFT = true;
+const CURVE = gait(LEFT ? { front_l: INNER, hind_l: INNER, front_r: 1, hind_r: 1 }
+                        : { front_l: 1, hind_l: 1, front_r: INNER, hind_r: INNER },
+                   { period: 2.0, swing: 0.45, offset: TROT });
+function control(model, data, t) {
+  if (model.nu !== 15) return;
+  legs(data.ctrl, t, CURVE, Math.min(1, t / 1.5));
+  neck(data.ctrl, t, 0.1, 5);
+  data.ctrl[12] += LEFT ? 0.25 : -0.25;  // 가는 방향을 바라봄
+}`,
+  },
+  tortoise_trot: {
+    label: '로봇 거북이: 빠른 걸음 (대각)',
+    code: TORTOISE_CORE + `
+// 대각선 두 다리(앞왼+뒤오른, 앞오른+뒤왼)를 함께 움직이는 트롯. 측면순서 걸음보다 약 3~4배 빠릅니다.
+// PERIOD 를 줄이면 더 빨라지지만 1.4초 이하에서는 불안정해질 수 있습니다.
+const PERIOD = 2.0;
+const FAST = gait(1, { period: PERIOD, swing: 0.45, offset: TROT });
+function control(model, data, t) {
+  if (model.nu !== 15) return;
+  legs(data.ctrl, t, FAST, Math.min(1, t / 1.5));
+  neck(data.ctrl, t, 0.05, 6, 0.02, -0.1);  // 목을 쭉 빼고 앞을 봄
+}`,
+  },
+  tortoise_hide: {
+    label: '로봇 거북이: 숨었다가 다시 걷기',
+    code: TORTOISE_CORE + `
+// 걷다가 멈춰 다리와 목을 움츠려 배를 바닥에 붙이고(위험 감지!) 잠시 뒤 다시 일어나 걷습니다.
+const PLAN = [
+  { dur: 8, gait: WALK },          // 걷기
+  { dur: 3, look: 0.6, lookT: 3 }, // 멈춰서 두리번
+  { dur: 7, crouch: 1 },           // 등껍질 속으로 숨기 (목 쏙, 배 바닥)
+  { dur: 3, look: 0.4, lookT: 3 }, // 조심스럽게 살피기
+];
+function control(model, data, t) {
+  if (model.nu !== 15) return;
+  runPlan(data.ctrl, t, PLAN);
+}`,
+  },
+  tortoise_patrol: {
+    label: '로봇 거북이: 순찰 미션',
+    code: TORTOISE_CORE + `
+// 동작 순서표(PLAN)를 바꿔 나만의 미션을 만들어 보세요. 순서대로 실행하고 끝나면 반복합니다.
+// gait: WALK, BACK, TROT_FWD, TURN_LEFT, TURN_RIGHT 또는 gait({...}, {...}) 로 직접 정의
+const PLAN = [
+  { dur: 12, gait: WALK },         // 천천히 직진
+  { dur: 10, gait: TURN_LEFT },    // 왼쪽으로 약 90° 회전
+  { dur: 8, gait: TROT_FWD },      // 빠르게 직진
+  { dur: 6, look: 0.6, lookT: 4 }, // 멈춰서 두리번
+  { dur: 10, gait: TURN_RIGHT },   // 오른쪽으로 회전
+  { dur: 6, crouch: 1 },           // 잠깐 쉬기
+];
+let shown = '';
+function control(model, data, t) {
+  if (model.nu !== 15) return;
+  const p = runPlan(data.ctrl, t, PLAN);
+  const name = p.crouch ? '쉬기' : p.gait ? Object.entries({ WALK, BACK, TROT_FWD, TURN_LEFT, TURN_RIGHT }).find(([, g]) => g === p.gait)?.[0] ?? '걸음' : '두리번';
+  if (name !== shown) { shown = name; sim.log('순찰: ' + name + ' (t=' + t.toFixed(1) + 's)'); }
+}`,
+  },
+  land_tortoise: {
+    label: '육지거북: 대각 보행 (키보드·데모)',
+    code: `// 에셋 라이브러리의 "육지거북 로봇 (대각 연동)"용 보행 컨트롤러 (액추에이터 19개)
+// 이 모델은 앞다리 sh_pro 하나가 같은 쪽 견대 yaw와 대각선 반대편 뒷다리 hip_pro를 equality로 함께 움직입니다
+// (FL↔HR, FR↔HL). 그래서 대각선 두 다리를 한 쌍으로 함께 들고 내리는 대각 보행을 하고, 두 쌍은 반 주기 어긋납니다.
+//   · 두 다리로 설 때는 무게중심이 남은 두 발을 잇는 대각선 위에 있어야 넘어지지 않습니다.
+//     그래서 앞왼+뒤오른을 드는 동안 몸을 오른쪽으로, 앞오른+뒤왼을 드는 동안 왼쪽으로 옮깁니다
+//     (팔꿈치·무릎을 좌우 반대로 굽혔다 폄). 이게 없으면 들린 앞발 쪽으로 몸이 기울어 발이 끌립니다.
+//   · 좌우 보폭을 따로 줄 수 없으므로(쌍마다 변수 하나) 회전은 디딤 동안 앞발과 뒷발을 좌우 반대로 밀어서 합니다.
+//   · 직진할 때는 출발할 때의 방향을 기억해 몸통 방향(yaw)이 틀어지면 회전 동작으로 바로잡습니다.
+//
+// 조종 (3D 뷰를 한 번 클릭한 뒤):  W / S 전진 / 후진,  A / D 왼쪽 / 오른쪽으로 돌기,  E 고개 숙여 풀 뜯기,  Q 고개 들기
+// 키를 한 번도 누르지 않으면 자동 데모(전진 → 왼쪽으로 돌기 → 전진 → 풀 뜯기 → 후진 → 오른쪽으로 돌기)를 반복합니다.
+
+// ---- 걸음 설정 ----
+const PERIOD = 1.2;   // 한 걸음 주기(s): 두 대각쌍이 한 번씩 드는 시간
+const SWING = 0.45;   // 주기 중 한 쌍이 공중에 있는 비율 (0.5 미만 → 쌍이 바뀔 때 잠깐 네 발 지탱)
+const G = {
+  proCenter: 0.44,  // 앞다리 sh_pro 중심 (연동 유효 범위 0.20..0.68 rad의 가운데)
+  pro: 0.22,        // sh_pro 보폭 진폭 → 견대 yaw ×1.42, 대각 뒷다리 hip_pro ×1.7 이 따라 움직임
+  frontLift: 0.39,  // 앞다리 어깨 거상(들기)
+  hindLift: 0.37,   // 뒷다리 고관절 거상(들기)
+  flexFwd: 0.45,    // 전진할 때 들면서 팔꿈치·무릎을 굽힘 (발을 높이 들어 앞으로 끌어당김)
+  flexBack: 0.0,    // 후진할 때는 굽히지 않음
+  sway: 0.50,       // 몸 좌우 옮기기: 팔꿈치·무릎을 좌우 반대로 굽히는 진폭(rad)
+  swayLead: 0.10,   // 몸 옮기기 타이밍 (주기 비율) — 전진·회전
+  swayLeadBack: -0.25, // 후진할 때의 몸 옮기기 타이밍
+  turnFront: -0.30, // 회전: 디딤 동안 앞발 좌우 밀기 (팔꿈치)
+  turnHind: 0.30,   // 회전: 디딤 동안 뒷발 좌우 밀기 (무릎), 앞발과 반대 방향
+  heading: 1.5,     // 직진 방향 유지 게인 (방향 오차 rad → 회전 명령)
+};
+const SMOOTH = 1.0;  // 속도·회전 명령이 바뀔 때 따라가는 시간 상수(s)
+
+// ---- 액추에이터 번호 (모델의 <actuator> 순서) ----
+//  0 fl_sh_pro  1 fl_sh_elev  2 fl_sh_rot  3 fl_elbow  4 fl_fore_rot
+//  5 fr_sh_pro  6 fr_sh_elev  7 fr_sh_rot  8 fr_elbow  9 fr_fore_rot
+// 10 pelvis_yaw 11 hl_hip_elev 12 hl_hip_rot 13 hl_knee 14 hr_hip_elev 15 hr_hip_rot 16 hr_knee
+// 17 neck_yaw  18 neck_pitch (+ = 고개 듦)
+// 대각쌍: [앞다리 첫 번호, 앞다리 좌(+1)/우(-1), 뒷다리 첫 번호, 뒷다리 좌/우, 위상]
+const PAIRS = [[0, 1, 14, -1, 0.0],   // A = 앞왼 + 뒤오른
+               [5, -1, 11, 1, 0.5]];  // B = 앞오른 + 뒤왼
+// 서 있는 자세 = keyframe "stand"의 관절값
+const STAND = [0.4729, -0.1427, 0.1237, 1.6008, -0.0742,
+               0.4729, -0.1427, 0.1237, 1.6008, -0.0742,
+               0.0,
+               -0.0236, 0.0611, 1.6247,
+               -0.0236, 0.0611, 1.6247,
+               0.0, 0.0];
+
+// ---- 키보드 ----
+// 키보드 상태는 실행기(sim.key)가 관리합니다 — 3D 뷰를 한 번 클릭한 뒤 누르세요
+const keys = new Proxy({}, { get: (_, k) => (k === 'used' ? sim.keyUsed : sim.key(String(k))) });
+
+// ---- 자동 데모 순서표: [시간(s), 전진(-1..1), 회전(+ 왼쪽, -1..1), 목 동작, 이름] ----
+const PLAN = [
+  [12, 1, 0, 'walk', '전진'],
+  [10, 0, 1, 'walk', '왼쪽으로 돌기'],
+  [10, 1, 0, 'walk', '전진'],
+  [6, 0, 0, 'graze', '풀 뜯기'],
+  [10, -1, 0, 'walk', '후진'],
+  [10, 0, -1, 'walk', '오른쪽으로 돌기'],
+];
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const yawOf = (q) => Math.atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] * q[5] + q[6] * q[6])); // qpos[3..6] 쿼터니언
+function phase(u) {                 // u(0..1) → [앞뒤 -1..1, 들기 0..1]
+  u = ((u % 1) + 1) % 1;
+  if (u < SWING) { const s = u / SWING; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; } // 공중: 뒤→앞으로 들어 옮김
+  return [1 - 2 * (u - SWING) / (1 - SWING), 0];                                                 // 지면: 앞→뒤로 밀어 몸을 전진
+}
+function planAt(t) {
+  const total = PLAN.reduce((a, p) => a + p[0], 0);
+  let tt = t % total;
+  for (const p of PLAN) { if (tt < p[0]) return p; tt -= p[0]; }
+  return PLAN[0];
+}
+function neckTarget(mode, t, w) {   // [neck_yaw, neck_pitch]
+  if (mode === 'graze') return [0.15 * Math.sin(2 * Math.PI * t / 3), -0.52 + 0.12 * Math.max(0, Math.sin(2 * Math.PI * t / 1.2))]; // 고개 숙여 오물오물
+  if (mode === 'up') return [0.5 * Math.sin(2 * Math.PI * t / 5), 0.45];                                                            // 고개 들고 두리번
+  return [clamp(0.5 * w + 0.15 * Math.sin(2 * Math.PI * t / 7), -0.6, 0.6), 0.05 * Math.sin(4 * Math.PI * t / PERIOD)];            // 도는 쪽을 보고 끄덕
+}
+
+let v = 0, w = 0, last = 0, shown = '', neck = [0, 0], hold = 0, cmdKey = '';
+function control(model, data, t) {
+  if (model.nu !== 19) return;      // 이 육지거북(대각 연동, 액추에이터 19개) 모델이 아니면 아무것도 하지 않음
+  if (t < last) { v = 0; w = 0; shown = ''; neck = [0, 0]; cmdKey = ''; }   // 리셋됨
+  const dt = Math.max(0, t - last); last = t;
+
+  // 목표 명령: 키보드 또는 자동 데모 (처음 1초는 서서 자세 잡기)
+  let tv, tw, mode, name;
+  if (keys.used) {
+    tv = (keys.w ? 1 : 0) - (keys.s ? 1 : 0);
+    tw = (keys.a ? 1 : 0) - (keys.d ? 1 : 0);
+    mode = keys.e ? 'graze' : keys.q ? 'up' : 'walk';
+    if (mode === 'graze') { tv = 0; tw = 0; }
+    name = '키보드';
+  } else {
+    [, tv, tw, mode, name] = planAt(Math.max(0, t - 1));
+    if (t < 1) { tv = 0; tw = 0; mode = 'walk'; }
+  }
+  const a = 1 - Math.exp(-dt / SMOOTH);
+  v += (tv - v) * a; w += (tw - w) * a;
+
+  // 직진 방향 유지: 직진 명령이 시작될 때의 방향을 기억하고, 틀어지면 회전 동작으로 되돌림
+  const yaw = yawOf(data.qpos), key = name + tv + ',' + tw;
+  if (key !== cmdKey || tw !== 0 || tv === 0) hold = yaw;
+  cmdKey = key;
+  const fix = (tv !== 0 && tw === 0) ? clamp(G.heading * wrap(hold - yaw), -0.5, 0.5) : 0;
+  const turn = clamp(w + fix, -1, 1);
+
+  const ramp = clamp((t - 0.3) / 1.5, 0, 1);            // 시작할 때 천천히
+  const amp = Math.max(Math.abs(v), Math.abs(turn));     // 걸음 크기 (0이면 그냥 서 있음)
+  const flex = (v < 0 ? G.flexBack : G.flexFwd) * amp;   // 들 때 팔꿈치·무릎 굽힘
+  const u0 = t / PERIOD;
+  const lead = v < 0 ? G.swayLeadBack : G.swayLead;
+  const sway = Math.sin(2 * Math.PI * (u0 + SWING / 2 - 0.25 - lead)) * amp * G.sway * ramp; // + = 몸을 오른쪽으로 (쌍 A를 드는 동안)
+
+  const c = STAND.slice();
+  for (const [fb, fs, hb, hs, ph] of PAIRS) {
+    const [fwd, lift0] = phase(u0 + ph);
+    const l = lift0 * amp;
+    c[fb] = G.proCenter + G.pro * fwd * v;                                     // 쌍의 앞뒤 (대각 뒷다리·견대는 연동)
+    c[fb + 1] += G.frontLift * l;                                              // 앞다리 들기
+    c[fb + 3] += flex * l + fs * G.turnFront * fwd * turn - fs * sway;         // 팔꿈치: 들기 + 회전 + 몸 옮기기
+    c[hb] += G.hindLift * l;                                                   // 뒷다리 들기
+    c[hb + 2] += flex * l + hs * G.turnHind * fwd * turn - hs * sway;          // 무릎: 들기 + 회전 + 몸 옮기기
+  }
+  // 목: 목표 자세로 부드럽게 (0.4 s 시간 상수)
+  const nt = neckTarget(mode, t, w), b = 1 - Math.exp(-dt / 0.4);
+  for (let k = 0; k < 2; k++) { neck[k] += (nt[k] - neck[k]) * b; c[17 + k] = neck[k]; }
+
+  for (let k = 0; k < 19; k++) {
+    const lo = model.actuator_ctrlrange[2 * k], hi = model.actuator_ctrlrange[2 * k + 1];
+    data.ctrl[k] = clamp(c[k], lo, hi);
+  }
+  if (name !== shown) { shown = name; sim.log('육지거북(대각): ' + name + ' (t=' + t.toFixed(1) + 's)'); }
+}`,
+  },
+  tt_keys: {
+    label: '궤도 거북이: 키보드 조종',
+    code: TT_CORE + `
+// 에셋 라이브러리의 "궤도 거북이"용. 배 아래 궤도로 달리고, 다리는 공중에서 걷는 흉내만 냅니다.
+//   W / S : 전진 / 후진      A / D : 왼쪽 / 오른쪽 회전      Shift : 빠르게      (뷰 화면을 한 번 클릭한 뒤)
+const SPEED = 0.12, FAST = 0.3, TURN = 0.8, ACCEL = 2.0;
+// 키보드 상태는 실행기(sim.key)가 관리합니다 — 3D 뷰를 한 번 클릭한 뒤 누르세요
+const keys = new Proxy({}, { get: (_, k) => (k === 'used' ? sim.keyUsed : sim.key(String(k))) });
+let v = 0, w = 0, last = 0;
+function control(model, data, t) {
+  if (model.nu !== 17) return;      // 궤도 거북이 모델이 아니면 아무것도 하지 않음
+  if (wasReset(t)) { v = 0; w = 0; last = 0; }
+  const dt = Math.max(0, t - last); last = t;
+  const tv = ((keys.w ? 1 : 0) - (keys.s ? 1 : 0)) * (keys.shift ? FAST : SPEED);
+  const tw = ((keys.a ? 1 : 0) - (keys.d ? 1 : 0)) * TURN;
+  const a = 1 - Math.exp(-ACCEL * dt * 3);
+  v += (tv - v) * a; w += (tw - w) * a;
+  drive(data, v, w);
+  mimic(data, t, v, w);
+  neck(data.ctrl, t, 0.25 + 0.3 * Math.abs(w), 6);   // 돌 때는 고개도 그쪽으로
+  if (Math.abs(w) > 0.05) data.ctrl[12] = Math.max(-0.6, Math.min(0.6, 0.5 * w));
+}`,
+  },
+  tt_patrol: {
+    label: '궤도 거북이: 순찰 미션',
+    code: TT_CORE + `
+// 순서표대로 달리고 돌고 멈추고 숨습니다. 다리는 실제 이동 속도에 맞춰 걷는 흉내를 냅니다.
+// v: 전진 속도(m/s, - 후진), w: 회전(rad/s, + 왼쪽), look: 두리번 세기, crouch: 등껍질 속으로 숨기
+const PLAN = [
+  { dur: 10, v: 0.12, w: 0 },            // 천천히 직진
+  { dur: 4, v: 0, w: 0.8 },              // 제자리에서 왼쪽으로
+  { dur: 8, v: 0.25, w: 0 },             // 빠르게 직진
+  { dur: 4, v: 0, w: 0, look: 0.6 },     // 멈춰서 두리번
+  { dur: 10, v: 0.12, w: -0.35 },        // 오른쪽으로 크게 돌기
+  { dur: 6, v: 0, w: 0, crouch: 1 },     // 숨기
+  { dur: 5, v: -0.08, w: 0 },            // 살금살금 후진
+];
+let shown = -1;
+function control(model, data, t) {
+  if (model.nu !== 17) return;
+  wasReset(t);
+  const total = PLAN.reduce((a, p) => a + p.dur, 0);
+  let tt = t % total, k = 0;
+  while (tt >= PLAN[k].dur) { tt -= PLAN[k].dur; k++; }
+  const p = PLAN[k], e = smooth(Math.min(tt, p.dur - tt));   // 구간 경계에서 1초씩 부드럽게
+  const v = (p.v ?? 0) * e, w = (p.w ?? 0) * e;
+  drive(data, v, w);
+  if (p.crouch) crouch(data.ctrl, smooth(Math.min(tt / 1.5, (p.dur - tt) / 1.5)));
+  else { mimic(data, t, v, w); neck(data.ctrl, t, p.look ?? 0.25, p.look ? 3 : 9); }
+  if (k !== shown) { shown = k; sim.log('순찰 ' + (k + 1) + '/' + PLAN.length + ' (t=' + t.toFixed(1) + 's)'); }
+}`,
+  },
+};
+
+// 육지거북: 같은 보행 엔진에 순서표(PLAN)만 바꿔 여러 동작을 만든다
+const LT = L.land_tortoise.code;
+const ltPlan = (plan: string, keyboard = false) => {
+  let c = LT.replace(/const PLAN = \[[\s\S]*?\n\];/, `const PLAN = [\n${plan}\n];`);
+  if (keyboard) c = c.replace('if (keys.used) {', 'if (true) {');
+  return c;
+};
+
+// ---------------------------------------------------------------- 새 동작 스크립트
+// 공통 머리말: 각 스크립트는 sim 도우미(이름으로 액추에이터·센서·바디 접근)를 씁니다.
+
+const M = {
+  // ---------- 기초 도형 (액추에이터 없음: 스크립트가 직접 속도를 줘서 던진다) ----------
+  toss: `// 4초마다 모든 물체를 위로 던져 올립니다 (free joint 의 속도 qvel 을 직접 설정).
+// 액추에이터가 없는 장면에서도 스크립트로 상태를 바꿔 실험할 수 있습니다.
+let next = 1;
+function control(model, data, t) {
+  if (t < next) return;
+  next = t + 4;
+  for (let j = 0; j < model.njnt; j++) {
+    if (model.jnt_type[j] !== 0) continue;          // free joint 만
+    const v = model.jnt_dofadr[j];
+    data.qvel[v + 0] = (Math.random() - 0.5) * 1.0; // x
+    data.qvel[v + 1] = (Math.random() - 0.5) * 1.0; // y
+    data.qvel[v + 2] = 4 + Math.random() * 1.5;     // 위로
+    data.qvel[v + 3] = (Math.random() - 0.5) * 8;   // 회전
+    data.qvel[v + 4] = (Math.random() - 0.5) * 8;
+  }
+  sim.log('던지기!');
+}`,
+  redrop: `// 5초마다 모든 공을 처음 높이(1.5 m)로 되돌려 다시 떨어뜨립니다. 반발 계수(solref)에 따라 튀는 높이가 다릅니다.
+let next = 5, peak = [];
+function control(model, data, t) {
+  // 튀어 오른 최고 높이 기록
+  for (let j = 0, k = 0; j < model.njnt; j++) {
+    if (model.jnt_type[j] !== 0) continue;
+    const z = data.qpos[model.jnt_qposadr[j] + 2];
+    if (t > next - 4.5) peak[k] = Math.max(peak[k] ?? 0, z);
+    k++;
+  }
+  if (t < next) return;
+  next = t + 5;
+  sim.log('튄 최고 높이(m): ' + peak.map((z) => z.toFixed(2)).join(', '));
+  peak = [];
+  for (let j = 0; j < model.njnt; j++) {
+    if (model.jnt_type[j] !== 0) continue;
+    const q = model.jnt_qposadr[j], v = model.jnt_dofadr[j];
+    data.qpos[q + 2] = 1.5;
+    for (let k = 0; k < 6; k++) data.qvel[v + k] = 0;
+  }
+}`,
+
+  // ---------- 마찰 경사로 ----------
+  rampSlow: `// 경사를 천천히(약 2°/s) 올리면서 각 상자가 미끄러지기 시작하는 각도를 기록합니다.
+// 미끄러지기 시작하는 각도 θ 에서 정지 마찰 계수 μ ≈ tan θ 입니다.
+// (경사판이 돌면 상자도 함께 움직이므로, 위치를 경사판 좌표계로 바꿔서 판 위에서 움직였는지 봅니다)
+const BOXES = ['ice', 'steel', 'wood', 'rubber'];
+let start = null, done = {};
+function control(model, data, t) {
+  sim.set('ramp_angle', Math.min(0.8, Math.max(0, (t - 1) * 0.035)));
+  if (t < 1) return;
+  const onRamp = (b) => sim.local('ramp', sim.pos('box_' + b));
+  if (!start) start = Object.fromEntries(BOXES.map((b) => [b, onRamp(b)]));
+  for (const b of BOXES) {
+    if (done[b]) continue;
+    const p = onRamp(b), s = start[b];
+    if (Math.abs(p[0] - s[0]) > 0.01) {
+      done[b] = true;
+      const th = sim.qpos('tilt');
+      sim.log(b + ' 미끄러짐: ' + (th * 180 / Math.PI).toFixed(1) + '° → μ ≈ tan θ = ' + Math.tan(th).toFixed(2));
+    }
+  }
+}`,
+  rampSwing: `// 경사를 0 ~ 35° 사이에서 천천히 올렸다 내렸다 반복합니다 (주기 8초).
+function control(model, data, t) {
+  sim.set('ramp_angle', 0.3 - 0.3 * Math.cos(2 * Math.PI * t / 8));
+}`,
+  rampStep: `// 1초 뒤 경사를 단번에 30°로 올립니다. 마찰이 작은 상자부터 미끄러져 내려갑니다.
+function control(model, data, t) {
+  sim.set('ramp_angle', t > 1 ? 0.52 : 0);
+}`,
+
+  // ---------- 재질과 색상 (턴테이블) ----------
+  turnSlow: `// 턴테이블을 천천히 일정 속도로 돌립니다 (0.6 rad/s).
+function control(model, data, t) { sim.set('turntable_speed', 0.6); }`,
+  turnSwing: `// 턴테이블을 좌우로 왕복 회전시킵니다.
+function control(model, data, t) { sim.set('turntable_speed', 1.5 * Math.sin(2 * Math.PI * t / 6)); }`,
+  turnRamp: `// 0에서 시작해 점점 빠르게(최대 3 rad/s) 돌리다가 멈춥니다 (20초 주기).
+function control(model, data, t) {
+  const k = (t % 20) / 20;
+  sim.set('turntable_speed', k < 0.75 ? 3 * k / 0.75 : 0);
+}`,
+
+  // ---------- 단진자 ----------
+  pendBig: `// 에너지를 조절해 진폭 120°로 크게 흔듭니다. (꼭대기 바로 위에 가로봉이 있어 한 바퀴는 돌 수 없습니다)
+// 역학적 에너지 E = ½Iω² − mgl·cosθ 를 목표 에너지와 비교해, 모자라면 속도 방향으로 밀고 넘치면 붙잡습니다.
+const I = 0.3675, MGL = 6.03, A = 120 * Math.PI / 180;     // 관성 모멘트·중력 토크 (모델 값), 목표 진폭
+function control(model, data, t) {
+  const th = sim.qpos('swing'), w = sim.qvel('swing');
+  const E = 0.5 * I * w * w - MGL * Math.cos(th), Et = -MGL * Math.cos(A);
+  sim.set('torque', sim.clamp(5 * (Et - E) * w, -3, 3));
+}`,
+  pendDamp: `// 흔들리는 진자를 속도에 반대되는 토크로 빠르게 멈춥니다 (능동 감쇠 u = -c·ω).
+function control(model, data, t) {
+  sim.set('torque', t < 1 ? 0 : -1.5 * sim.qvel('swing'));
+}`,
+  pendKeep: `// 진폭을 30°로 일정하게 유지합니다 (에너지가 모자라면 밀고, 넘치면 붙잡음).
+const I = 0.3675, MGL = 6.03, A = 30 * Math.PI / 180;
+function control(model, data, t) {
+  const th = sim.qpos('swing'), w = sim.qvel('swing');
+  const E = 0.5 * I * w * w - MGL * Math.cos(th), Et = -MGL * Math.cos(A);
+  sim.set('torque', sim.clamp(4 * (Et - E) * w, -1, 1));
+}`,
+
+  // ---------- 이중 진자 ----------
+  dpResonance: `// 아래 관절을 고유 진동수 근처의 사인 토크로 흔들어 점점 크게 진동시킵니다 → 혼돈 운동.
+function control(model, data, t) {
+  const on = t % 30 < 15;   // 15초 흔들고 15초 지켜보기
+  sim.set('shoulder_torque', on ? 2.5 * Math.sin(2 * Math.PI * 0.62 * t) : 0);
+  sim.set('elbow_torque', 0);
+}`,
+  dpHold: `// 두 관절을 PD 제어로 아래 정지 자세(0, 0)로 모읍니다.
+function control(model, data, t) {
+  sim.set('shoulder_torque', -20 * sim.qpos('shoulder') - 4 * sim.qvel('shoulder'));
+  sim.set('elbow_torque', -12 * sim.qpos('elbow') - 2.5 * sim.qvel('elbow'));
+}`,
+  dpWave: `// 두 관절을 PD 로 따라가게 하며 손 흔들기처럼 부드럽게 움직입니다.
+function control(model, data, t) {
+  const a = 0.7 * Math.sin(2 * Math.PI * t / 4), b = 0.9 * Math.sin(2 * Math.PI * t / 2);
+  sim.set('shoulder_torque', 25 * (a - sim.qpos('shoulder')) - 5 * sim.qvel('shoulder'));
+  sim.set('elbow_torque', 15 * (b - sim.qpos('elbow')) - 2 * sim.qvel('elbow'));
+}`,
+
+  // ---------- 카트폴 ----------
+  cpBalance: `// LQR 로 막대를 세워 균형을 잡습니다 (게인은 모델을 선형화해 계산).
+// 상태 [카트 위치, 막대 각, 카트 속도, 막대 각속도] → 힘 u = -K·x
+const K = [-9.806, -79.639, -12.598, -18.149];
+function control(model, data, t) {
+  const x = [sim.qpos('slider'), sim.wrap(sim.qpos('hinge')), sim.qvel('slider'), sim.qvel('hinge')];
+  sim.set('cart_force', -(K[0] * x[0] + K[1] * x[1] + K[2] * x[2] + K[3] * x[3]));
+}`,
+  cpMove: `// 균형을 잡은 채 카트를 좌우로 옮깁니다 (목표 위치를 바꿔 가며 LQR).
+const K = [-9.806, -79.639, -12.598, -18.149];
+const TARGETS = [0, 0.8, -0.8, 0];
+let shown = -1;
+function control(model, data, t) {
+  const i = Math.floor(t / 5) % TARGETS.length, goal = TARGETS[i];
+  if (i !== shown) { shown = i; sim.log('목표 위치 ' + goal + ' m'); }
+  const x = [sim.qpos('slider') - goal, sim.wrap(sim.qpos('hinge')), sim.qvel('slider'), sim.qvel('hinge')];
+  sim.set('cart_force', -(K[0] * x[0] + K[1] * x[1] + K[2] * x[2] + K[3] * x[3]));
+}`,
+  cpSwingUp: `// 매달린 상태에서 카트를 흔들어 막대를 올린 뒤(에너지 제어) LQR 로 균형을 잡습니다.
+// 시작할 때 막대를 아래로 내려 놓고 출발합니다.
+const K = [-9.806, -79.639, -12.598, -18.149];
+const MGL = 0.25 * 9.81 * 0.62, I = 0.2 * 0.7 * 0.7 / 3 + 0.05 * 0.49;   // 막대 근사값
+let started = false, mode = '';
+function control(model, data, t) {
+  if (!started) { started = true; data.qpos[1] = Math.PI - 0.05; data.qvel[1] = 0; }
+  const x = sim.qpos('slider'), v = sim.qvel('slider');
+  const th = sim.wrap(sim.qpos('hinge')), w = sim.qvel('hinge');
+  let u, m;
+  if (Math.abs(th) < 0.35) {
+    u = -(K[0] * x + K[1] * th + K[2] * v + K[3] * w); m = '균형';
+  } else {
+    const E = 0.5 * I * w * w + MGL * (Math.cos(th) - 1);       // 0 = 꼭대기 에너지
+    u = sim.clamp(20 * E * Math.sign(w * Math.cos(th)), -5, 5) - 8 * x - 4 * v;   // 에너지 부족분만큼 흔들기 + 레일 가운데 유지
+    m = '흔들어 올리기';
+  }
+  sim.set('cart_force', u);
+  if (m !== mode) { mode = m; sim.log(m); }
+}`,
+
+  // ---------- 속도 구동 기구 (4절 링크·슬라이더-크랭크·기어) ----------
+  velConst: (act: string, v: number) => `// 일정한 속도(${v} rad/s)로 돌립니다.
+function control(model, data, t) { sim.set('${act}', ${v}); }`,
+  velRamp: (act: string, vmax: number) => `// 정지 → 점점 빠르게(최대 ${vmax} rad/s) → 점점 느리게 → 정지 를 반복합니다 (12초 주기).
+function control(model, data, t) {
+  const k = (t % 12) / 12;
+  sim.set('${act}', ${vmax} * Math.sin(Math.PI * k) ** 2);
+}`,
+  velReverse: (act: string, v: number) => `// 3초마다 회전 방향을 바꿉니다 (정방향 ↔ 역방향).
+function control(model, data, t) { sim.set('${act}', Math.floor(t / 3) % 2 ? -${v} : ${v}); }`,
+
+  // ---------- 뉴턴의 요람 ----------
+  ncLift: (n: number) => `// 8초마다 왼쪽 공 ${n}개를 30° 들어 올렸다가 놓습니다 (관절 각도 qpos 를 직접 설정).
+// 들어 올린 공 수만큼 반대쪽에서 공이 튀어 나갑니다 — 운동량과 에너지 보존.
+let next = 0;
+function control(model, data, t) {
+  if (t < next) return;
+  next = t + 8;
+  for (let i = 1; i <= 5; i++) { data.qpos[sim.joint('swing_' + i)] = i <= ${n} ? 0.52 : 0; data.qvel[i - 1] = 0; }
+  sim.log('공 ${n}개 들어 놓기');
+}`,
+  ncKeep: `// 첫 공이 바깥쪽으로 갔다가 돌아올 때마다 토크로 살짝 밀어 진동을 계속 유지합니다.
+let peak = 0, lastW = 0;
+function control(model, data, t) {
+  const q = sim.qpos('swing_1'), w = sim.qvel('swing_1');
+  if (Math.sign(w) !== Math.sign(lastW)) peak = Math.max(0, q);   // 바깥으로 간 최대 각도
+  lastW = w;
+  sim.set('kick_first', q > 0.05 && w < 0 && peak < 0.45 ? -3 : 0);
+}`,
+
+  // ---------- 스프링-댐퍼 ----------
+  sdImpulse: `// 6초마다 세 상자를 같은 힘(40 N, 0.1초)으로 동시에 칩니다.
+// 감쇠가 작은 쪽(under)은 출렁이고, 임계(critical)는 가장 빨리 멈추고, 과감쇠(over)는 천천히 돌아옵니다.
+function control(model, data, t) {
+  const f = (t % 6) > 1 && (t % 6) < 1.1 ? 40 : 0;
+  for (const a of ['push_under', 'push_critical', 'push_over']) sim.set(a, f);
+}`,
+  sdStep: `// 계단 힘: 4초 동안 20 N 으로 누르고 있다가 놓습니다 (계단 응답 비교).
+function control(model, data, t) {
+  const f = (t % 8) < 4 ? 20 : 0;
+  for (const a of ['push_under', 'push_critical', 'push_over']) sim.set(a, f);
+}`,
+  sdSweep: `// 주파수를 0.2 → 2 Hz 로 천천히 올리며 흔듭니다 (주파수 응답, 공진 관찰).
+let phase = 0, last = 0;
+function control(model, data, t) {
+  const f = 0.2 + 1.8 * ((t % 40) / 40);
+  phase += 2 * Math.PI * f * (t - last); last = t;
+  const u = 10 * Math.sin(phase);
+  for (const a of ['push_under', 'push_critical', 'push_over']) sim.set(a, u);
+  if (Math.floor(t) % 5 === 0 && Math.floor(t) !== Math.floor(t - sim.dt)) sim.log('주파수 ' + f.toFixed(2) + ' Hz');
+}`,
+
+  // ---------- 도르래 ----------
+  plLift: `// 가벼운 쪽을 힘으로 끌어올렸다가 놓기를 반복합니다 (6초 주기). 놓으면 무거운 쪽이 다시 내려갑니다.
+function control(model, data, t) { sim.set('lift_light_mass', (t % 6) < 3 ? 6 : 0); }`,
+  plHold: `// PD 제어로 가벼운 추를 높이 1.2 m 에 멈춰 세웁니다 (무거운 쪽과 힘의 균형).
+function control(model, data, t) {
+  const z = sim.sensor('light_height'), v = sim.sensor('light_velocity');
+  const goal = 1.2 + 0.2 * Math.sin(2 * Math.PI * t / 8);
+  sim.set('lift_light_mass', 1.96 + 60 * (goal - z) - 15 * v);   // 1.96 N = 무게 차이 보상
+}`,
+
+  // ---------- 2링크 팔 ----------
+  armCircle: `// 역기구학(IK)으로 손끝이 원을 그리게 합니다. 빨간 목표 공(mocap)도 함께 움직입니다.
+const L1 = 0.4, L2 = 0.33;                  // 위팔·아래팔 길이 (어깨 높이 0.6 m)
+function ik(x, z) {                          // 어깨 기준 (x, z) → [어깨, 팔꿈치]
+  const c = sim.clamp((x * x + z * z - L1 * L1 - L2 * L2) / (2 * L1 * L2), -1, 1);
+  const e = -Math.acos(c);                   // 팔꿈치를 위로
+  const s = Math.atan2(z, x) - Math.atan2(L2 * Math.sin(e), L1 + L2 * Math.cos(e));
+  return [s, e];
+}
+function control(model, data, t) {
+  const a = 2 * Math.PI * t / 5;
+  const x = 0.45 + 0.15 * Math.cos(a), z = 0.25 + 0.15 * Math.sin(a);
+  const [s, e] = ik(x, z);
+  sim.set('shoulder_pos', -s); sim.set('elbow_pos', -e);
+  if (model.nmocap) { data.mocap_pos[0] = x; data.mocap_pos[2] = 0.6 + z; }
+}`,
+  armEight: `// 손끝으로 8자(리사주 곡선)를 그립니다.
+const L1 = 0.4, L2 = 0.33;
+function ik(x, z) {
+  const c = sim.clamp((x * x + z * z - L1 * L1 - L2 * L2) / (2 * L1 * L2), -1, 1);
+  const e = -Math.acos(c);
+  const s = Math.atan2(z, x) - Math.atan2(L2 * Math.sin(e), L1 + L2 * Math.cos(e));
+  return [s, e];
+}
+function control(model, data, t) {
+  const a = 2 * Math.PI * t / 6;
+  const x = 0.45 + 0.18 * Math.sin(a), z = 0.2 + 0.1 * Math.sin(2 * a);
+  const [s, e] = ik(x, z);
+  sim.set('shoulder_pos', -s); sim.set('elbow_pos', -e);
+  if (model.nmocap) { data.mocap_pos[0] = x; data.mocap_pos[2] = 0.6 + z; }
+}`,
+  armReach: `// 목표점 네 곳을 차례로 가리킵니다 (빨간 공이 순간 이동하고 팔이 따라감).
+const L1 = 0.4, L2 = 0.33;
+const PTS = [[0.55, 0.3], [0.3, 0.55], [0.6, -0.1], [-0.3, 0.45]];
+function ik(x, z) {
+  const c = sim.clamp((x * x + z * z - L1 * L1 - L2 * L2) / (2 * L1 * L2), -1, 1);
+  const e = -Math.acos(c);
+  const s = Math.atan2(z, x) - Math.atan2(L2 * Math.sin(e), L1 + L2 * Math.cos(e));
+  return [s, e];
+}
+function control(model, data, t) {
+  const [x, z] = PTS[Math.floor(t / 3) % PTS.length];
+  const [s, e] = ik(x, z);
+  sim.set('shoulder_pos', -s); sim.set('elbow_pos', -e);
+  if (model.nmocap) { data.mocap_pos[0] = x; data.mocap_pos[2] = 0.6 + z; }
+}`,
+
+  // ---------- 차동 구동 로봇 ----------
+  ddSquare: `// 한 변 1 m 정사각형을 그리며 주행합니다 (직진 → 제자리 90° 회전 반복). 위치·방향 피드백 사용.
+const R = 0.08, W = 0.34;                       // 바퀴 반지름, 바퀴 간격
+function drive(v, w) {                          // 전진 속도 v (m/s), 회전 속도 w (rad/s, + 왼쪽)
+  sim.set('left_speed', (v - w * W / 2) / R);
+  sim.set('right_speed', (v + w * W / 2) / R);
+}
+let leg = 0, mode = 'go', start = null, head = 0;
+function control(model, data, t) {
+  const p = sim.pos('chassis'), yaw = sim.yaw('chassis');
+  if (!start) { start = p; head = yaw; }
+  if (mode === 'go') {
+    const d = Math.hypot(p[0] - start[0], p[1] - start[1]);
+    drive(d < 0.85 ? 0.35 : 0.15, 3 * sim.wrap(head - yaw));
+    if (d >= 1) { mode = 'turn'; head = sim.wrap(head + Math.PI / 2); sim.log('모서리 ' + (++leg)); }
+  } else {
+    const e = sim.wrap(head - yaw);
+    drive(0, sim.clamp(4 * e, -2, 2) + 0.4 * Math.sign(e));   // 끝에서 느려지지 않게 최소 회전 속도
+    if (Math.abs(e) < 0.03) { mode = 'go'; start = p; }
+  }
+}`,
+  ddEight: `// 8자를 그리며 달립니다: 왼쪽으로 한 바퀴, 오른쪽으로 한 바퀴.
+const R = 0.08, W = 0.34;
+function drive(v, w) { sim.set('left_speed', (v - w * W / 2) / R); sim.set('right_speed', (v + w * W / 2) / R); }
+let turned = 0, last = null, dir = 1;
+function control(model, data, t) {
+  const yaw = sim.yaw('chassis');
+  if (last !== null) turned += sim.wrap(yaw - last);
+  last = yaw;
+  if (Math.abs(turned) >= 2 * Math.PI) { turned = 0; dir = -dir; sim.log(dir > 0 ? '왼쪽 원' : '오른쪽 원'); }
+  drive(0.4, dir * 0.8);                          // 반지름 0.5 m 원
+}`,
+  ddKeys: `// 키보드로 운전합니다 (3D 뷰를 한 번 클릭한 뒤): W/S 전진·후진, A/D 회전, Shift 빠르게
+const R = 0.08, W = 0.34;
+let v = 0, w = 0, last = 0;
+function control(model, data, t) {
+  const dt = t - last; last = t;
+  const fast = sim.key('shift') ? 2 : 1;
+  const tv = ((sim.key('w') ? 1 : 0) - (sim.key('s') ? 1 : 0)) * 0.45 * fast;
+  const tw = ((sim.key('a') ? 1 : 0) - (sim.key('d') ? 1 : 0)) * 1.8;
+  const k = 1 - Math.exp(-dt / 0.25);              // 부드럽게 가감속
+  v += (tv - v) * k; w += (tw - w) * k;
+  sim.set('left_speed', (v - w * W / 2) / R);
+  sim.set('right_speed', (v + w * W / 2) / R);
+}`,
+  ddPush: `// 장애물 상자를 차례로 찾아가 밀어 냅니다 (목표 방향으로 회전하며 전진).
+const R = 0.08, W = 0.34;
+function drive(v, w) { sim.set('left_speed', (v - w * W / 2) / R); sim.set('right_speed', (v + w * W / 2) / R); }
+const TARGETS = ['obstacle_1', 'obstacle_2', 'obstacle_4', 'obstacle_3'];
+let i = 0, t0 = 0;
+function control(model, data, t) {
+  const p = sim.pos('chassis'), yaw = sim.yaw('chassis');
+  const name = TARGETS[i % TARGETS.length], q = sim.pos(name);
+  const e = sim.wrap(Math.atan2(q[1] - p[1], q[0] - p[0]) - yaw);
+  drive(Math.abs(e) < 0.6 ? 0.5 : 0, sim.clamp(3 * e, -2.5, 2.5));
+  if (t - t0 > 7) { t0 = t; i++; sim.log('다음 목표: ' + TARGETS[i % TARGETS.length]); }
+}`,
+
+  // ---------- 4족 보행 로봇 ----------
+  quadGait: (fwd: number, turn: number, note: string) => `// ${note}
+// 대각선 두 다리(앞왼+뒤오른, 앞오른+뒤왼)를 함께 움직이는 트롯 걸음입니다.
+// 고관절(hip, 수직축)로 다리를 앞뒤로 젓고, 무릎(knee)을 굽혀 다리를 듭니다.
+const LEGS = [                       // [이름, 위상, 앞뒤 부호, 좌우 부호]
+  ['front_left', 0.0, 1, 1], ['back_right', 0.0, -1, -1],
+  ['front_right', 0.5, 1, -1], ['back_left', 0.5, -1, 1],
+];
+const PERIOD = 0.6, SWING = 0.4, STRIDE = 0.35, LIFT = 0.6, FWD = ${fwd}, TURN = ${turn};
+function control(model, data, t) {
+  const ramp = sim.clamp(t / 1.5, 0, 1);
+  for (const [leg, ph, fb, lr] of LEGS) {
+    let u = (t / PERIOD + ph) % 1, x, lift;
+    if (u < SWING) { const s = u / SWING; x = -Math.cos(Math.PI * s); lift = Math.sin(Math.PI * s); }
+    else { x = 1 - 2 * (u - SWING) / (1 - SWING); lift = 0; }
+    const stride = (-FWD * lr + TURN) * STRIDE * ramp;       // 고관절이 수직축이라 왼쪽·오른쪽 다리의 앞뒤 방향이 반대
+    sim.set(leg + '_hip_pos', stride * x);
+    sim.set(leg + '_knee_pos', LIFT * lift * ramp);
+  }
+}`,
+  quadKeys: `// 키보드로 조종합니다 (3D 뷰를 한 번 클릭한 뒤): W/S 전진·후진, A/D 왼쪽·오른쪽 회전
+const LEGS = [['front_left', 0.0, 1], ['back_right', 0.0, -1], ['front_right', 0.5, -1], ['back_left', 0.5, 1]];
+const PERIOD = 0.6, SWING = 0.4, STRIDE = 0.35, LIFT = 0.6;
+let fwd = 0, turn = 0, amp = 0, last = 0;
+function control(model, data, t) {
+  const dt = t - last; last = t;
+  const tf = (sim.key('w') ? 1 : 0) - (sim.key('s') ? 1 : 0), tt = ((sim.key('a') ? 1 : 0) - (sim.key('d') ? 1 : 0)) * 0.4;
+  const k = 1 - Math.exp(-dt / 0.3);
+  fwd += (tf - fwd) * k; turn += (tt - turn) * k;
+  amp += ((tf || tt ? 1 : 0) - amp) * k;               // 키를 놓으면 다리를 내리고 섬
+  for (const [leg, ph, lr] of LEGS) {
+    let u = (t / PERIOD + ph) % 1, x, lift;
+    if (u < SWING) { const s = u / SWING; x = -Math.cos(Math.PI * s); lift = Math.sin(Math.PI * s); }
+    else { x = 1 - 2 * (u - SWING) / (1 - SWING); lift = 0; }
+    sim.set(leg + '_hip_pos', (-fwd * lr + turn) * STRIDE * x);
+    sim.set(leg + '_knee_pos', LIFT * lift * amp);
+  }
+}`,
+  quadSit: `// 앉았다 일어서기를 반복합니다 (무릎을 굽혀 몸을 낮춤).
+function control(model, data, t) {
+  const k = 0.5 - 0.5 * Math.cos(2 * Math.PI * t / 4);
+  for (const leg of ['front_left', 'front_right', 'back_left', 'back_right']) {
+    sim.set(leg + '_hip_pos', 0);
+    sim.set(leg + '_knee_pos', -0.5 + 1.2 * k);
+  }
+}`,
+  quadWave: `// 한 다리씩 차례로 들어 인사합니다.
+const LEGS = ['front_left', 'front_right', 'back_right', 'back_left'];
+function control(model, data, t) {
+  const i = Math.floor(t / 2) % 4, k = Math.sin(Math.PI * ((t % 2) / 2));
+  LEGS.forEach((leg, j) => {
+    sim.set(leg + '_hip_pos', j === i ? 0.4 * Math.sin(4 * Math.PI * t) * k : 0);
+    sim.set(leg + '_knee_pos', j === i ? 0.8 * k : -0.15);
+  });
+}`,
+
+  // ---------- 2D 이족 보행 ----------
+  bipSquat: `// 무릎을 굽혀 앉았다 일어서기 (스쿼트). 이 로봇의 무릎은 새처럼 뒤로 굽습니다.
+// 고관절 +k, 무릎 −2k, 발목 +k 로 움직이면 발이 엉덩이 바로 아래에 머물고 발바닥은 평평합니다.
+// 발목에 몸통 기울기(root_pitch)를 되먹임해 앞뒤로 넘어지지 않게 합니다.
+function control(model, data, t) {
+  const k = 0.5 * (0.5 - 0.5 * Math.cos(2 * Math.PI * t / 4));   // 0 = 섬, 0.5 = 가장 낮게
+  const p = sim.qpos('root_pitch');
+  for (const s of ['left', 'right']) {
+    sim.set(s + '_hip_pos', k);
+    sim.set(s + '_knee_pos', -2 * k);
+    sim.set(s + '_ankle_pos', k + 0.5 * p);
+  }
+}`,
+  bipBow: `// 인사: 무릎을 살짝 굽힌 채 몸통을 앞으로 숙였다 폅니다 (발목으로 무게중심을 발 위에 유지).
+function control(model, data, t) {
+  const bow = 0.5 * Math.sin(Math.PI * ((t % 4) / 4)) ** 2;     // 숙이는 정도 (rad)
+  const k = 0.2, p = sim.qpos('root_pitch');
+  for (const s of ['left', 'right']) {
+    sim.set(s + '_hip_pos', k - bow);
+    sim.set(s + '_knee_pos', -2 * k);
+    sim.set(s + '_ankle_pos', k + 0.5 * (p - bow));
+  }
+}`,
+
+  // ---------- 6축 로봇팔 ----------
+  armPick: (jobs: string, note: string) => `// ${note}
+// 손끝(grip_site)이 지나갈 웨이포인트를 만들고, 역기구학(IK)으로 관절각을 계산해 부드럽게 따라갑니다.
+const SH = 0.22, L1 = 0.3, L2 = 0.25, HAND = 0.19;   // 어깨 높이, 위팔, 아래팔, 손목→손끝 길이 (m)
+function ik(x, y, z) {                                // 손끝(grip_site)을 (x,y,z)에, 손은 아래를 향하게
+  const yaw = Math.atan2(y, x), r = Math.hypot(x, y);
+  const dx = r, dz = z + HAND - SH;
+  const D = sim.clamp((dx * dx + dz * dz - L1 * L1 - L2 * L2) / (2 * L1 * L2), -1, 1);
+  const g = -Math.acos(D);
+  const a1 = Math.atan2(dz, dx) - Math.atan2(L2 * Math.sin(g), L1 + L2 * Math.cos(g));
+  const q2 = Math.PI / 2 - a1, b = -(a1 + g);
+  return [yaw, q2, b - q2, Math.PI / 2 - b];
+}
+const OPEN = 0, CLOSE = 0.028, B = 0.025;             // 그리퍼 열기/닫기, 블록 반 크기
+// 할 일: [집을 블록, 놓을 곳 기준 블록(그 위에 쌓음)]
+const JOBS = ${jobs};
+let way = [], from = null, k0 = 0, job = 0;
+function plan(t) {                                     // 다음 블록의 웨이포인트 목록 만들기
+  if (job >= JOBS.length) return [];
+  const [pick, onto] = JOBS[job++];
+  const a = sim.pos(pick), b = Array.isArray(onto) ? onto : sim.pos(onto);
+  const gz = a[2] - 0.012, pz = (Array.isArray(onto) ? onto[2] : b[2] + 2 * B) - 0.012;
+  sim.log(pick + ' → ' + (Array.isArray(onto) ? '(' + onto.map((v) => v.toFixed(2)) + ')' : onto + ' 위'));
+  return [
+    { p: [a[0], a[1], gz + 0.12], g: OPEN, dur: 1.5 },   // 블록 위로
+    { p: [a[0], a[1], gz], g: OPEN, dur: 1.0 },           // 내려가기
+    { p: [a[0], a[1], gz], g: CLOSE, dur: 0.8 },          // 잡기
+    { p: [a[0], a[1], gz + 0.15], g: CLOSE, dur: 1.0 },   // 들어 올리기
+    { p: [b[0], b[1], pz + 0.12], g: CLOSE, dur: 1.5 },   // 옮기기
+    { p: [b[0], b[1], pz + 0.005], g: CLOSE, dur: 1.0 },  // 내려놓기
+    { p: [b[0], b[1], pz + 0.005], g: OPEN, dur: 0.6 },   // 놓기
+    { p: [b[0], b[1], pz + 0.15], g: OPEN, dur: 0.8 },    // 빠지기
+  ];
+}
+let cur = null, seg = 0, segT = 0, home = [0.4, 0, 0.42];
+function control(model, data, t) {
+  if (!cur) { cur = { p: sim.sensorv('gripper_position'), g: OPEN }; way = [{ p: home, g: OPEN, dur: 1 }]; segT = t; }
+  let w = way[0];
+  if (!w) { way = plan(t); if (!way.length) way = [{ p: home, g: OPEN, dur: 1e9 }]; w = way[0]; segT = t; }
+  const k = sim.smooth((t - segT) / w.dur);
+  const p = [0, 1, 2].map((i) => sim.lerp(cur.p[i], w.p[i], k));
+  const q = ik(p[0], p[1], p[2]);
+  ['base_yaw', 'shoulder', 'elbow', 'wrist_pitch'].forEach((n, i) => sim.set(n, q[i]));
+  sim.set('wrist_yaw', 0);
+  sim.set('wrist_roll', -q[0]);                  // 손가락이 블록 면과 나란하도록 손목을 돌림
+  sim.set('gripper', w.g);
+  if (t - segT >= w.dur) { cur = { p: w.p, g: w.g }; way.shift(); segT = t; }
+}
+`,
+  armTour: `// 관절을 하나씩 차례로 움직여 각 관절이 어떤 축으로 도는지 보여 줍니다 (3초씩).
+const J = ['base_yaw', 'shoulder', 'elbow', 'wrist_pitch', 'wrist_yaw', 'wrist_roll', 'gripper'];
+const HOME = [0, 0.754, -0.961, 1.778, 0, 0, 0];
+const AMP = [1.2, 0.4, 0.5, 0.6, 1.0, 1.5, 0.028];
+let shown = -1;
+function control(model, data, t) {
+  const i = Math.floor(t / 3) % J.length, k = Math.sin(2 * Math.PI * (t % 3) / 3);
+  J.forEach((n, j) => sim.set(n, HOME[j] + (j === i ? (n === 'gripper' ? AMP[j] * Math.abs(k) : AMP[j] * k) : 0)));
+  if (i !== shown) { shown = i; sim.log(J[i] + ' 관절'); }
+}`,
+
+  // ---------- 평행 그리퍼 갠트리 ----------
+  gripPick: `// 갠트리 그리퍼로 큐브와 캔을 차례로 집어 쟁반에 옮깁니다 (웨이포인트 + 부드러운 보간).
+// 캐리지 높이: gantry_z = 0 일 때 캐리지가 z = 0.6, 집게 아래 끝은 캐리지보다 0.11 m 아래
+const HOVER = -0.25, GRASP = -0.497, OPEN = 0, CLOSE = 0.09;
+const JOBS = [['cube', [0.25, -0.33]], ['can', [0.35, -0.25]]];
+let way = [], cur = null, segT = 0, job = 0;
+function plan() {
+  if (job >= JOBS.length) return [];
+  const [name, [tx, ty]] = JOBS[job++], p = sim.pos(name);
+  sim.log(name + ' 집어서 쟁반으로');
+  return [
+    { p: [p[0], p[1], HOVER], g: OPEN, dur: 1.5 },
+    { p: [p[0], p[1], GRASP], g: OPEN, dur: 1.2 },
+    { p: [p[0], p[1], GRASP], g: CLOSE, dur: 0.8 },
+    { p: [p[0], p[1], HOVER], g: CLOSE, dur: 1.2 },
+    { p: [tx, ty, HOVER], g: CLOSE, dur: 2.2 },
+    { p: [tx, ty, GRASP + 0.03], g: CLOSE, dur: 1.0 },
+    { p: [tx, ty, GRASP + 0.03], g: OPEN, dur: 0.6 },
+    { p: [tx, ty, HOVER], g: OPEN, dur: 1.0 },
+  ];
+}
+function control(model, data, t) {
+  if (!cur) { cur = { p: [sim.qpos('gantry_x'), sim.qpos('gantry_y'), sim.qpos('gantry_z')] }; segT = t; way = [{ p: [0, 0, HOVER], g: OPEN, dur: 1 }]; }
+  if (!way.length) { way = plan(); if (!way.length) way = [{ p: [0, 0, 0], g: OPEN, dur: 1e9 }]; segT = t; }
+  const w = way[0], k = sim.smooth((t - segT) / w.dur);
+  sim.set('move_x', sim.lerp(cur.p[0], w.p[0], k));
+  sim.set('move_y', sim.lerp(cur.p[1], w.p[1], k));
+  sim.set('move_z', sim.lerp(cur.p[2], w.p[2], k));
+  sim.set('grip', w.g);
+  if (t - segT >= w.dur) { cur = w; way.shift(); segT = t; }
+}
+`,
+  gripScan: `// 작업 영역을 지그재그로 훑어봅니다 (x 왕복, y 한 칸씩 이동).
+function control(model, data, t) {
+  const row = Math.floor(t / 3) % 6, k = (t % 3) / 3;
+  const x = (row % 2 ? 1 : -1) * (0.4 * Math.cos(Math.PI * k));
+  sim.set('move_x', x);
+  sim.set('move_y', -0.4 + 0.16 * row);
+  sim.set('move_z', -0.2);
+  sim.set('grip', 0);
+}`,
+  gripClap: `// 그리퍼를 제자리에서 열고 닫기를 반복합니다 (집게 동작 확인).
+function control(model, data, t) {
+  sim.set('move_z', -0.2);
+  sim.set('grip', (t % 2) < 1 ? 0.09 : 0);
+}`,
+
+  // ---------- 상자 피라미드와 철거 공 ----------
+  wbPump: `// 철거 공을 공진으로 흔들어 점점 크게 휘두릅니다 (속도 방향으로 토크).
+let peak = 0, lastW = 0;
+function control(model, data, t) {
+  const w = sim.qvel('swing'), q = sim.qpos('swing');
+  if (Math.sign(w) !== Math.sign(lastW)) peak = Math.abs(q);   // 방향이 바뀌는 순간 = 진폭
+  lastW = w;
+  const u = Math.abs(q) > 1.3 ? -80 * Math.sign(w) : peak < 1.2 ? 60 * Math.sign(w || 1) : 0;   // 진폭 약 70°까지 키우고, 넘치면 제동
+  sim.set('swing_torque', u);
+}`,
+  wbRebuild: `// 10초마다 피라미드를 다시 쌓고(키프레임 상태로 되돌림) 철거 공을 다시 놓습니다.
+let next = 0;
+function control(model, data, t) {
+  if (t >= next) {
+    next = t + 10;
+    if (model.nkey) { for (let i = 0; i < model.nq; i++) data.qpos[i] = model.key_qpos[i]; }
+    data.qvel.fill(0);
+    sim.log('다시 쌓기');
+  }
+  sim.set('swing_torque', 0);
+}`,
+  wbHold: `// 공을 들어 올려 3초 붙잡았다가 놓기를 반복합니다 (PD 제어, 8초 주기).
+function control(model, data, t) {
+  const u = t % 8;
+  sim.set('swing_torque', u < 3 ? 120 * (1.1 - sim.qpos('swing')) - 20 * sim.qvel('swing') : 0);
+}`,
+
+  // ---------- 볼풀 ----------
+  bpStir: `// 막대를 일정한 속도로 돌려 공을 젓습니다.
+function control(model, data, t) { sim.set('stir_speed', 3); }`,
+  bpAlt: `// 3초마다 젓는 방향을 바꿉니다.
+function control(model, data, t) { sim.set('stir_speed', Math.floor(t / 3) % 2 ? -5 : 5); }`,
+  bpRamp: `// 천천히 시작해 최대 속도까지 올렸다가 멈춥니다 (16초 주기).
+function control(model, data, t) { const k = (t % 16) / 16; sim.set('stir_speed', k < 0.75 ? 6 * k / 0.75 : 0); }`,
+
+  // ---------- 도미노 ----------
+  domPush: `// 1초 뒤 첫 도미노를 밀고, 마지막 도미노가 쓰러지는 시간을 잽니다.
+let z0 = null, done = false;
+function control(model, data, t) {
+  sim.set('push', t > 1 ? 0.2 : 0);
+  const last = sim.sensorv('last_domino');       // 마지막 도미노 중심 위치
+  if (z0 === null) z0 = last[2];
+  if (!done && last[2] < z0 - 0.02) {            // 중심이 2 cm 내려가면 쓰러진 것
+    done = true;
+    sim.log('마지막 도미노까지 ' + (t - 1).toFixed(2) + ' s 걸림');
+  }
+}`,
+  domSlow: `// 첫 도미노를 아주 천천히 밀어 넘깁니다 (2초 동안 서서히).
+function control(model, data, t) { sim.set('push', sim.clamp((t - 1) * 0.06, 0, 0.2)); }`,
+
+  // ---------- 로프 ----------
+  ropeSlow: `// 로프 위쪽 끝을 천천히 좌우로 흔듭니다 (0.4 Hz).
+function control(model, data, t) { sim.set('shake_position', 0.4 * Math.sin(2 * Math.PI * 0.4 * t)); }`,
+  ropeWave: `// 빠르게 작게 흔들어 로프를 따라 내려가는 파동을 만듭니다 (2 Hz).
+function control(model, data, t) { sim.set('shake_position', 0.12 * Math.sin(2 * Math.PI * 2 * t)); }`,
+  ropeSnap: `// 4초마다 한쪽으로 휙 옮겼다가 되돌아옵니다 (채찍질).
+function control(model, data, t) { const u = t % 4; sim.set('shake_position', u < 0.25 ? 0.5 : u < 0.5 ? -0.5 : 0); }`,
+
+  // ---------- 천 ----------
+  clothLift: `// 천 아래의 공을 천천히 올렸다 내립니다 (8초 주기). 천이 공을 따라 덮였다가 펼쳐집니다.
+function control(model, data, t) { sim.set('lift_ball', 0.3 - 0.3 * Math.cos(2 * Math.PI * t / 8)); }`,
+  clothPoke: `// 공을 빠르게 밀어 올렸다가 내려 천을 튕깁니다 (3초 주기).
+function control(model, data, t) { sim.set('lift_ball', (t % 3) < 0.4 ? 0.6 : 0); }`,
+
+  // ---------- 바람과 공기 저항 ----------
+  windWinch: `// 윈치로 매달린 물체를 천천히 올렸다 내립니다.
+function control(model, data, t) { sim.set('winch_lift', 0.4 - 0.4 * Math.cos(2 * Math.PI * t / 10)); }`,
+  windGust: `// 바람(model.opt.wind)을 스크립트로 바꿔 돌풍을 만듭니다: 잔잔 → 강한 돌풍 → 반대 방향.
+// 물리 옵션도 스크립트에서 실시간으로 바꿀 수 있습니다 (물리 옵션 탭에서도 확인).
+let shown = '';
+function control(model, data, t) {
+  const u = t % 15;
+  const wx = u < 5 ? 1 : u < 10 ? 6 + 2 * Math.sin(6 * t) : -4;
+  model.opt.wind[0] = wx;
+  const name = u < 5 ? '잔잔한 바람' : u < 10 ? '돌풍' : '반대 방향 바람';
+  if (name !== shown) { shown = name; sim.log(name + ' (' + wx.toFixed(1) + ' m/s)'); }
+}`,
+
+  // ---------- 팽이와 자이로스코프 ----------
+  topSpin: `// 짐벌 안의 로터를 최대 토크로 600 rad/s 까지 가속합니다. 빨리 돌수록 짐벌이 기울어도 축 방향을 유지하려 합니다.
+function control(model, data, t) { sim.set('rotor_motor', sim.qvel('rotor_spin') < 600 ? 0.5 : 0); if (Math.floor(t) % 3 === 0 && Math.floor(t) !== Math.floor(t - sim.dt)) sim.log('로터 ' + sim.qvel('rotor_spin').toFixed(0) + ' rad/s'); }`,
+  topBrake: `// 5초 가속 → 5초 브레이크(역토크)를 반복합니다. 로터 속도에 따라 짐벌의 반응이 달라집니다.
+function control(model, data, t) { const w = sim.qvel('rotor_spin'); sim.set('rotor_motor', (t % 10) < 5 ? 0.5 : -0.5 * Math.sign(w) * Math.min(1, Math.abs(w) / 5)); }`,
+
+  // ---------- 탐사 로버 (높이맵 지형·장애물 코스) ----------
+  roverGo: `// 앞으로 계속 달립니다 (좌우 바퀴 같은 속도).
+function control(model, data, t) { const v = t < 1 ? 0 : 14; sim.set('rover_left_speed', v); sim.set('rover_right_speed', v); }`,
+  roverZig: `// 좌우로 지그재그 주행합니다 (3초마다 방향 바꿈).
+function control(model, data, t) {
+  const s = Math.floor(t / 3) % 2 ? 1 : -1;
+  sim.set('rover_left_speed', 14 - 6 * s); sim.set('rover_right_speed', 14 + 6 * s);
+}`,
+  roverKeys: `// 키보드로 운전합니다 (3D 뷰를 한 번 클릭한 뒤): W/S 전진·후진, A/D 회전, Shift 빠르게
+let l = 0, r = 0, last = 0;
+function control(model, data, t) {
+  const dt = t - last; last = t;
+  const f = sim.key('shift') ? 1 : 0.6;
+  const v = ((sim.key('w') ? 1 : 0) - (sim.key('s') ? 1 : 0)) * 25 * f;
+  const w = ((sim.key('a') ? 1 : 0) - (sim.key('d') ? 1 : 0)) * 12;
+  const k = 1 - Math.exp(-dt / 0.2);
+  l += (v - w - l) * k; r += (v + w - r) * k;
+  sim.set('rover_left_speed', l); sim.set('rover_right_speed', r);
+}`,
+
+  // ---------- 방과 테이블 ----------
+  roomDrawer: `// 서랍을 천천히 열었다 닫습니다 (6초 주기).
+function control(model, data, t) { sim.set('open_drawer', 0.35 * Math.sin(Math.PI * (t % 6) / 6) ** 2); sim.set('open_door', 0); }`,
+  roomDoor: `// 문을 열었다 닫습니다 (8초 주기).
+function control(model, data, t) { sim.set('open_door', -1.6 * Math.sin(Math.PI * (t % 8) / 8) ** 2); sim.set('open_drawer', 0); }`,
+  roomBoth: `// 문을 열고, 서랍을 열고, 서랍을 닫고, 문을 닫는 순서를 반복합니다.
+const STEPS = [{ dur: 2, door: -1.6, drawer: 0 }, { dur: 2, door: -1.6, drawer: 0.35 }, { dur: 2, door: -1.6, drawer: 0 }, { dur: 2, door: 0, drawer: 0 }];
+let prev = { door: 0, drawer: 0 }, idx = -1;
+function control(model, data, t) {
+  const s = sim.plan(t, STEPS);
+  if (s.index !== idx) { prev = { door: sim.get('open_door'), drawer: sim.get('open_drawer') }; idx = s.index; }
+  const k = sim.smooth(s.k * 1.5);
+  sim.set('open_door', sim.lerp(prev.door, s.door, k));
+  sim.set('open_drawer', sim.lerp(prev.drawer, s.drawer, k));
+}`,
+};
+
+export const MOTION_SETS: MotionSet[] = [
+  {
+    assets: ['land-tortoise'], nu: 19, acts: ['a_fl_sh_pro', 'a_hr_knee', 'a_neck_pitch'],
+    motions: [
+      { id: 'demo', name: '자동 데모', desc: '전진 → 왼쪽으로 돌기 → 전진 → 풀 뜯기 → 후진 → 오른쪽으로 돌기를 반복합니다. 키를 누르면 키보드 조종으로 바뀝니다.', keys: 'W/S 전진·후진, A/D 회전, E 풀 뜯기, Q 고개 들기', code: LT },
+      { id: 'forward', name: '앞으로 걷기', desc: '대각 보행으로 계속 앞으로 걷습니다 (방향 유지).', code: ltPlan("  [1000, 1, 0, 'walk', '전진'],") },
+      { id: 'back', name: '뒤로 걷기', desc: '대각 보행으로 뒤로 걷습니다.', code: ltPlan("  [1000, -1, 0, 'walk', '후진'],") },
+      { id: 'turn-left', name: '왼쪽으로 돌기', desc: '제자리에서 왼쪽으로 돕니다.', code: ltPlan("  [1000, 0, 1, 'walk', '왼쪽으로 돌기'],") },
+      { id: 'turn-right', name: '오른쪽으로 돌기', desc: '제자리에서 오른쪽으로 돕니다.', code: ltPlan("  [1000, 0, -1, 'walk', '오른쪽으로 돌기'],") },
+      { id: 'circle', name: '원 그리며 걷기', desc: '전진하면서 왼쪽으로 천천히 돌아 큰 원을 그립니다.', code: ltPlan("  [1000, 1, 0.5, 'walk', '원 그리기'],") },
+      { id: 'graze', name: '풀 뜯기', desc: '서서 고개를 숙이고 풀을 뜯다가, 고개를 들어 두리번거립니다.', code: ltPlan("  [6, 0, 0, 'graze', '풀 뜯기'],\n  [4, 0, 0, 'up', '두리번']") },
+      { id: 'keys', name: '키보드 조종', desc: '3D 뷰를 한 번 클릭한 뒤 키보드로 조종합니다.', keys: 'W/S 전진·후진, A/D 회전, E 풀 뜯기, Q 고개 들기', code: ltPlan("  [1000, 0, 0, 'walk', '대기'],", true) },
+    ],
+  },
+  {
+    assets: ['robot-tortoise', 'robot-tortoise-skin'], nu: 15, acts: ['front_l_yaw_act', 'neck_extend_act'],
+    motions: [
+      { id: 'walk', name: '걷기', desc: '한 번에 한 다리씩 드는 측면 순서 걸음으로 천천히 걷습니다.', code: L.tortoise.code },
+      { id: 'back', name: '뒤로 걷기', desc: '같은 걸음을 거꾸로 해서 뒤로 걷습니다.', code: L.tortoise_back.code },
+      { id: 'turn', name: '제자리 회전', desc: '좌우 다리를 반대로 저어 제자리에서 돕니다.', code: L.tortoise_turn.code },
+      { id: 'curve', name: '원 그리며 걷기', desc: '좌우 보폭을 다르게 해서 원을 그리며 걷습니다.', code: L.tortoise_curve.code },
+      { id: 'trot', name: '빠른 걸음 (대각)', desc: '대각선 두 다리씩 함께 드는 빠른 걸음입니다.', code: L.tortoise_trot.code },
+      { id: 'hide', name: '숨었다가 다시 걷기', desc: '걷다가 다리와 목을 움츠려 등껍질에 숨고, 다시 나와 걷습니다.', code: L.tortoise_hide.code },
+      { id: 'patrol', name: '순찰 미션', desc: '걷기·회전·두리번거리기를 섞은 순찰 순서표를 실행합니다.', code: L.tortoise_patrol.code },
+    ],
+  },
+  {
+    assets: ['tortoise-tracked'], nu: 17, acts: ['front_l_yaw_act', 'left_drive', 'right_drive'],
+    motions: [
+      { id: 'patrol', name: '순찰 미션', desc: '배 아래 궤도로 이동하며 다리로 걷는 흉내를 냅니다.', code: L.tt_patrol.code },
+      { id: 'keys', name: '키보드 조종', desc: '3D 뷰를 한 번 클릭한 뒤 키보드로 조종합니다.', keys: 'W/S 전진·후진, A/D 회전, Shift 빠르게', code: L.tt_keys.code },
+    ],
+  },
+  {
+    assets: ['tracked-drive', 'tracked-drive-skin'], nu: 2, acts: ['left_drive', 'right_drive'],
+    motions: [
+      { id: 'tour', name: '코스 주행', desc: '직진 → 턱 넘기 → 제자리 회전 → 크게 돌기 → 후진 순서로 달립니다.', code: L.tracked.code },
+      { id: 'keys', name: '키보드 조종', desc: '3D 뷰를 한 번 클릭한 뒤 키보드로 조종합니다.', keys: 'W/S 전진·후진, A/D 회전, Shift 빠르게', code: L.track_keys.code },
+      { id: 'waypoints', name: '웨이포인트 따라가기', desc: '지정한 지점들을 차례로 찾아갑니다 (위치·방향 피드백).', code: L.track_waypoints.code },
+      { id: 'heading', name: '직진 유지 (자이로 보정)', desc: '자이로로 방향 오차를 보정해 곧게 달립니다.', code: L.track_heading.code },
+      { id: 'cruise', name: '정속 주행 (속도 PI)', desc: '경사·턱에서도 속도를 일정하게 유지합니다.', code: L.track_cruise.code },
+      { id: 'slalom', name: '슬라럼', desc: '좌우로 굽이치며 달립니다.', code: L.track_slalom.code },
+    ],
+  },
+  {
+    assets: ['primitives-showcase'], nu: 0, acts: [],
+    motions: [{ id: 'toss', name: '던져 올리기', desc: '4초마다 모든 물체를 위로 던져 올립니다. 모양마다 구르는 방식이 다릅니다.', code: M.toss }],
+  },
+  {
+    assets: ['bouncing-balls'], nu: 0, acts: [],
+    motions: [{ id: 'redrop', name: '다시 떨어뜨리기', desc: '5초마다 공을 처음 높이로 되돌려 다시 떨어뜨리고, 튄 최고 높이를 기록합니다.', code: M.redrop }],
+  },
+  {
+    assets: ['friction-ramp'], nu: 1, acts: ['ramp_angle'],
+    motions: [
+      { id: 'slow', name: '천천히 기울이기 (마찰 계수 측정)', desc: '경사를 조금씩 올리며 상자마다 미끄러지기 시작하는 각도와 μ ≈ tanθ 를 기록합니다.', code: M.rampSlow },
+      { id: 'swing', name: '올렸다 내리기', desc: '경사를 0 ~ 35° 로 천천히 반복해서 움직입니다.', code: M.rampSwing },
+      { id: 'step', name: '한 번에 30°', desc: '경사를 단번에 30°로 올립니다.', code: M.rampStep },
+    ],
+  },
+  {
+    assets: ['materials-showcase'], nu: 1, acts: ['turntable_speed'],
+    motions: [
+      { id: 'slow', name: '천천히 돌리기', desc: '턴테이블을 일정한 속도로 천천히 돌려 재질을 여러 방향에서 봅니다.', code: M.turnSlow },
+      { id: 'swing', name: '왕복 회전', desc: '좌우로 번갈아 돌립니다.', code: M.turnSwing },
+      { id: 'ramp', name: '점점 빠르게', desc: '점점 빠르게 돌리다가 멈춥니다.', code: M.turnRamp },
+    ],
+  },
+  {
+    assets: ['simple-pendulum'], nu: 1, acts: ['torque'],
+    motions: [
+      { id: 'big', name: '크게 흔들기 (120°)', desc: '작은 토크(최대 3 N·m)로 에너지를 모아 진폭 120°까지 키우고 유지합니다.', code: M.pendBig },
+      { id: 'damp', name: '빨리 멈추기 (능동 감쇠)', desc: '속도에 반대되는 토크를 줘서 흔들림을 빠르게 없앱니다.', code: M.pendDamp },
+      { id: 'keep', name: '진폭 30° 유지', desc: '에너지를 조절해 같은 크기로 계속 흔들리게 합니다.', code: M.pendKeep },
+    ],
+  },
+  {
+    assets: ['double-pendulum'], nu: 2, acts: ['shoulder_torque', 'elbow_torque'],
+    motions: [
+      { id: 'resonance', name: '공진으로 흔들기 (혼돈)', desc: '고유 진동수 근처로 흔들어 크게 진동시키고, 놓아서 혼돈 운동을 관찰합니다.', code: M.dpResonance },
+      { id: 'hold', name: '아래로 멈추기 (PD)', desc: '두 관절을 PD 제어로 아래 정지 자세로 모읍니다.', code: M.dpHold },
+      { id: 'wave', name: '손 흔들기', desc: '두 관절이 서로 다른 주기로 부드럽게 움직입니다.', code: M.dpWave },
+    ],
+  },
+  {
+    assets: ['cart-pole'], nu: 1, acts: ['cart_force'],
+    motions: [
+      { id: 'balance', name: '균형 잡기 (LQR)', desc: '카트를 움직여 막대를 똑바로 세운 채로 유지합니다.', code: M.cpBalance },
+      { id: 'move', name: '균형 잡고 이동', desc: '막대를 세운 채 카트를 목표 위치로 차례로 옮깁니다.', code: M.cpMove },
+      { id: 'swingup', name: '흔들어 올리기 + 균형', desc: '매달린 막대를 카트로 흔들어 올린 뒤 균형을 잡습니다.', code: M.cpSwingUp },
+    ],
+  },
+  {
+    assets: ['four-bar-linkage'], nu: 1, acts: ['crank_speed'],
+    motions: [
+      { id: 'const', name: '일정 속도 회전', desc: '크랭크를 일정 속도로 돌려 로커의 왕복 운동과 커플러 곡선을 봅니다.', code: M.velConst('crank_speed', 2) },
+      { id: 'ramp', name: '가속 · 감속', desc: '점점 빠르게 돌렸다가 다시 멈춥니다.', code: M.velRamp('crank_speed', 7) },
+      { id: 'reverse', name: '정방향 ↔ 역방향', desc: '3초마다 방향을 바꿉니다.', code: M.velReverse('crank_speed', 3) },
+    ],
+  },
+  {
+    assets: ['slider-crank'], nu: 1, acts: ['crank_speed'],
+    motions: [
+      { id: 'const', name: '일정 속도 회전', desc: '크랭크를 일정 속도로 돌려 피스톤 왕복 운동을 봅니다.', code: M.velConst('crank_speed', 3) },
+      { id: 'ramp', name: '가속 · 감속', desc: '엔진 회전수를 올렸다 내리듯 가속·감속합니다.', code: M.velRamp('crank_speed', 9) },
+      { id: 'reverse', name: '정방향 ↔ 역방향', desc: '3초마다 방향을 바꿉니다.', code: M.velReverse('crank_speed', 4) },
+    ],
+  },
+  {
+    assets: ['gear-train'], nu: 1, acts: ['input_speed'],
+    motions: [
+      { id: 'const', name: '일정 속도 회전', desc: '입력축을 일정 속도로 돌려 기어비에 따른 출력 속도를 봅니다.', code: M.velConst('input_speed', 2) },
+      { id: 'ramp', name: '가속 · 감속', desc: '입력 속도를 천천히 올렸다 내립니다.', code: M.velRamp('input_speed', 4) },
+      { id: 'reverse', name: '정방향 ↔ 역방향', desc: '3초마다 방향을 바꿉니다.', code: M.velReverse('input_speed', 3) },
+    ],
+  },
+  {
+    assets: ['newtons-cradle'], nu: 1, acts: ['kick_first'],
+    motions: [
+      { id: 'one', name: '공 1개 들어 놓기', desc: '왼쪽 공 1개를 들었다 놓습니다. 반대쪽 1개가 튀어 나갑니다.', code: M.ncLift(1) },
+      { id: 'two', name: '공 2개 들어 놓기', desc: '왼쪽 공 2개를 들었다 놓습니다. 반대쪽 2개가 튀어 나갑니다.', code: M.ncLift(2) },
+      { id: 'three', name: '공 3개 들어 놓기', desc: '왼쪽 공 3개를 들었다 놓습니다.', code: M.ncLift(3) },
+      { id: 'keep', name: '계속 흔들기', desc: '첫 공이 돌아올 때마다 살짝 밀어 진동을 유지합니다.', code: M.ncKeep },
+    ],
+  },
+  {
+    assets: ['spring-damper'], nu: 3, acts: ['push_under', 'push_critical', 'push_over'],
+    motions: [
+      { id: 'impulse', name: '동시에 치기 (충격 응답)', desc: '세 상자를 같은 힘으로 짧게 쳐서 감쇠에 따른 차이를 비교합니다.', code: M.sdImpulse },
+      { id: 'step', name: '누르고 놓기 (계단 응답)', desc: '일정한 힘으로 눌렀다가 놓습니다.', code: M.sdStep },
+      { id: 'sweep', name: '주파수 스윕 (공진)', desc: '흔드는 주파수를 천천히 올려 공진을 관찰합니다.', code: M.sdSweep },
+    ],
+  },
+  {
+    assets: ['pulley-tendon'], nu: 1, acts: ['lift_light_mass'],
+    motions: [
+      { id: 'lift', name: '끌어올렸다 놓기', desc: '가벼운 추를 끌어올렸다가 놓기를 반복합니다.', code: M.plLift },
+      { id: 'hold', name: '높이 유지 (PD)', desc: '가벼운 추를 원하는 높이에 멈춰 세웁니다.', code: M.plHold },
+    ],
+  },
+  {
+    assets: ['planar-arm-2link'], nu: 2, acts: ['shoulder_pos', 'elbow_pos'],
+    motions: [
+      { id: 'circle', name: '원 그리기 (IK)', desc: '역기구학으로 손끝이 원을 그리게 합니다.', code: M.armCircle },
+      { id: 'eight', name: '8자 그리기', desc: '손끝으로 8자 곡선을 그립니다.', code: M.armEight },
+      { id: 'reach', name: '목표점 가리키기', desc: '네 목표점을 차례로 가리킵니다.', code: M.armReach },
+    ],
+  },
+  {
+    assets: ['diff-drive-robot'], nu: 2, acts: ['left_speed', 'right_speed'],
+    motions: [
+      { id: 'square', name: '정사각형 주행', desc: '한 변 1 m 정사각형을 그리며 달립니다 (위치·방향 피드백).', code: M.ddSquare },
+      { id: 'eight', name: '8자 주행', desc: '왼쪽 원과 오른쪽 원을 번갈아 그립니다.', code: M.ddEight },
+      { id: 'push', name: '장애물 밀어내기', desc: '상자들을 차례로 찾아가 밀어 냅니다.', code: M.ddPush },
+      { id: 'keys', name: '키보드 운전', desc: '3D 뷰를 한 번 클릭한 뒤 키보드로 운전합니다.', keys: 'W/S 전진·후진, A/D 회전, Shift 빠르게', code: M.ddKeys },
+    ],
+  },
+  {
+    assets: ['quadruped'], nu: 8, acts: ['front_left_hip_pos', 'back_right_knee_pos'],
+    motions: [
+      { id: 'trot', name: '앞으로 걷기 (트롯)', desc: '대각선 두 다리씩 함께 움직여 앞으로 걷습니다.', code: M.quadGait(1, 0, '앞으로 걷습니다.') },
+      { id: 'back', name: '뒤로 걷기', desc: '같은 걸음으로 뒤로 걷습니다.', code: M.quadGait(-1, 0, '뒤로 걷습니다.') },
+      { id: 'turn', name: '제자리 회전', desc: '모든 다리를 같은 방향으로 저어 제자리에서 왼쪽으로 돕니다.', code: M.quadGait(0, 0.4, '제자리에서 왼쪽으로 돕니다.') },
+      { id: 'circle', name: '원 그리며 걷기', desc: '앞으로 걸으면서 천천히 왼쪽으로 돕니다.', code: M.quadGait(1, 0.25, '앞으로 걸으면서 왼쪽으로 돌아 원을 그립니다.') },
+      { id: 'keys', name: '키보드 조종', desc: '3D 뷰를 한 번 클릭한 뒤 키보드로 조종합니다.', keys: 'W/S 전진·후진, A/D 회전', code: M.quadKeys },
+      { id: 'sit', name: '앉았다 일어서기', desc: '무릎을 굽혔다 펴며 몸을 낮췄다 올립니다.', code: M.quadSit },
+      { id: 'wave', name: '다리 들어 인사', desc: '한 다리씩 차례로 들어 흔듭니다.', code: M.quadWave },
+    ],
+  },
+  {
+    assets: ['planar-biped'], nu: 6, acts: ['left_hip_pos', 'right_ankle_pos'],
+    motions: [
+      { id: 'squat', name: '스쿼트', desc: '발바닥을 평평하게 유지하며 앉았다 일어섭니다.', code: M.bipSquat },
+      { id: 'bow', name: '인사하기', desc: '몸통을 앞으로 숙였다 폅니다. 발목으로 균형을 잡습니다.', code: M.bipBow },
+    ],
+  },
+  {
+    assets: ['arm-6dof-gripper'], nu: 7, acts: ['base_yaw', 'shoulder', 'wrist_roll', 'gripper'],
+    motions: [
+      { id: 'stack', name: '블록 쌓기', desc: '빨강 블록을 초록 위에, 파랑 블록을 빨강 위에 쌓습니다 (역기구학).', code: M.armPick("[['red_block', 'green_block'], ['blue_block', 'red_block']]", '블록 쌓기: 빨강을 초록 위에, 파랑을 빨강 위에 쌓습니다.') },
+      { id: 'move', name: '블록 옮겨 놓기', desc: '세 블록을 테이블의 다른 자리로 하나씩 옮깁니다.', code: M.armPick("[['red_block', [0.36, -0.18, 0.225]], ['green_block', [0.54, -0.18, 0.225]], ['blue_block', [0.36, 0.18, 0.225]]]", '세 블록을 테이블의 다른 자리로 하나씩 옮깁니다.') },
+      { id: 'tour', name: '관절 둘러보기', desc: '관절을 하나씩 차례로 움직여 각 관절의 회전축을 보여 줍니다.', code: M.armTour },
+    ],
+  },
+  {
+    assets: ['parallel-gripper'], nu: 4, acts: ['move_x', 'move_y', 'move_z', 'grip'],
+    motions: [
+      { id: 'pick', name: '집어서 쟁반에 옮기기', desc: '큐브와 캔을 차례로 집어 쟁반 위에 내려놓습니다.', code: M.gripPick },
+      { id: 'scan', name: '지그재그 훑기', desc: '작업 영역 전체를 지그재그로 훑습니다.', code: M.gripScan },
+      { id: 'clap', name: '집게 열고 닫기', desc: '제자리에서 집게를 열고 닫습니다.', code: M.gripClap },
+    ],
+  },
+  {
+    assets: ['box-pyramid'], nu: 1, acts: ['swing_torque'],
+    motions: [
+      { id: 'rebuild', name: '다시 쌓고 부수기', desc: '10초마다 피라미드를 다시 쌓고 철거 공을 다시 놓습니다.', code: M.wbRebuild },
+      { id: 'pump', name: '공진으로 크게 휘두르기', desc: '속도 방향으로 토크를 줘서 점점 크게 휘두릅니다.', code: M.wbPump },
+      { id: 'hold', name: '들어 올렸다 놓기', desc: '공을 들어 올려 붙잡았다가 놓기를 반복합니다.', code: M.wbHold },
+    ],
+  },
+  {
+    assets: ['ball-pit'], nu: 1, acts: ['stir_speed'],
+    motions: [
+      { id: 'stir', name: '젓기', desc: '막대를 일정한 속도로 돌려 공을 젓습니다.', code: M.bpStir },
+      { id: 'alt', name: '방향 바꿔 젓기', desc: '3초마다 젓는 방향을 바꿉니다.', code: M.bpAlt },
+      { id: 'ramp', name: '점점 빠르게', desc: '천천히 시작해 최대 속도까지 올렸다가 멈춥니다.', code: M.bpRamp },
+    ],
+  },
+  {
+    assets: ['domino-chain'], nu: 1, acts: ['push'],
+    motions: [
+      { id: 'push', name: '밀기 + 시간 재기', desc: '첫 도미노를 밀고 마지막 도미노가 쓰러지기까지의 시간을 잽니다.', code: M.domPush },
+      { id: 'slow', name: '천천히 밀기', desc: '아주 천천히 밀어 넘깁니다.', code: M.domSlow },
+    ],
+  },
+  {
+    assets: ['rope-chain'], nu: 1, acts: ['shake_position'],
+    motions: [
+      { id: 'slow', name: '천천히 흔들기', desc: '로프 위쪽 끝을 천천히 좌우로 흔듭니다.', code: M.ropeSlow },
+      { id: 'wave', name: '파동 만들기', desc: '빠르게 작게 흔들어 로프를 따라 내려가는 파동을 만듭니다.', code: M.ropeWave },
+      { id: 'snap', name: '채찍질', desc: '한쪽으로 휙 옮겼다가 되돌아옵니다.', code: M.ropeSnap },
+    ],
+  },
+  {
+    assets: ['cloth-flex'], nu: 1, acts: ['lift_ball'],
+    motions: [
+      { id: 'lift', name: '공 올렸다 내리기', desc: '천 아래의 공을 천천히 올렸다 내립니다.', code: M.clothLift },
+      { id: 'poke', name: '튕기기', desc: '공을 빠르게 밀어 올려 천을 튕깁니다.', code: M.clothPoke },
+    ],
+  },
+  {
+    assets: ['wind-viscosity'], nu: 1, acts: ['winch_lift'],
+    motions: [
+      { id: 'gust', name: '돌풍 (바람 바꾸기)', desc: '스크립트로 바람 세기와 방향을 바꿔 돌풍을 만듭니다.', code: M.windGust },
+      { id: 'winch', name: '윈치 오르내리기', desc: '매달린 물체를 천천히 올렸다 내립니다.', code: M.windWinch },
+    ],
+  },
+  {
+    assets: ['spinning-top'], nu: 1, acts: ['rotor_motor'],
+    motions: [
+      { id: 'spin', name: '로터 가속', desc: '짐벌 안의 로터를 최대 토크로 가속합니다.', code: M.topSpin },
+      { id: 'brake', name: '가속 ↔ 브레이크', desc: '5초 가속, 5초 브레이크를 반복합니다.', code: M.topBrake },
+    ],
+  },
+  {
+    assets: ['hfield-terrain', 'obstacle-course'], nu: 2, acts: ['rover_left_speed', 'rover_right_speed'],
+    motions: [
+      { id: 'go', name: '직진', desc: '앞으로 계속 달립니다.', code: M.roverGo },
+      { id: 'zigzag', name: '지그재그', desc: '좌우로 굽이치며 달립니다.', code: M.roverZig },
+      { id: 'keys', name: '키보드 운전', desc: '3D 뷰를 한 번 클릭한 뒤 키보드로 운전합니다.', keys: 'W/S 전진·후진, A/D 회전, Shift 빠르게', code: M.roverKeys },
+    ],
+  },
+  {
+    assets: ['table-room'], nu: 2, acts: ['open_drawer', 'open_door'],
+    motions: [
+      { id: 'both', name: '문 열고 서랍 열기', desc: '문 열기 → 서랍 열기 → 서랍 닫기 → 문 닫기를 반복합니다.', code: M.roomBoth },
+      { id: 'drawer', name: '서랍 열고 닫기', desc: '서랍을 천천히 열었다 닫습니다.', code: M.roomDrawer },
+      { id: 'door', name: '문 열고 닫기', desc: '문을 열었다 닫습니다.', code: M.roomDoor },
+    ],
+  },
+];
+
+/** 모델에 맞는 동작 목록 (액추에이터 개수와 이름으로 판별) */
+export function motionsFor(m: any, actName: (i: number) => string, source = ''): Motion[] {
+  const names = new Set<string>();
+  for (let i = 0; i < m.nu; i++) names.add(actName(i));
+  const id = source.startsWith('asset:') ? source.slice(6) : '';
+  for (const s of MOTION_SETS) {
+    if (s.nu !== m.nu) continue;
+    if (s.nu === 0 ? s.assets.includes(id) : s.acts.every((a) => names.has(a))) return s.motions;
+  }
+  return [];
+}

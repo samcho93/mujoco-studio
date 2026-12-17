@@ -1,6 +1,6 @@
 // Lightweight code editor: textarea over a highlighted <pre>, with line numbers.
 import { h } from './dom';
-import { highlightXML } from './markdown';
+import { highlightXML, highlightJS } from './markdown';
 import { escapeHtml } from './dom';
 
 export class CodeEditor {
@@ -39,6 +39,7 @@ export class CodeEditor {
   get value() { return this.ta.value; }
   set value(v: string) { if (v !== this.ta.value) { this.ta.value = v; this.render(); } }
 
+  setLang(l: 'xml' | 'js' | 'text') { if (l !== this.lang) { this.lang = l; this.render(); } }
   setError(line: number) { this.errLine = line; this.renderGutter(); }
 
   get cursor() { return this.ta.selectionStart; }
@@ -161,7 +162,7 @@ export class CodeEditor {
 
   private render() {
     const v = this.ta.value;
-    this.pre.innerHTML = (this.lang === 'xml' ? highlightXML(v) : escapeHtml(v)) + '\n';
+    this.pre.innerHTML = (this.lang === 'xml' ? highlightXML(v) : this.lang === 'js' ? highlightJS(v) : escapeHtml(v)) + '\n';
     if (this.hlLines && this.hlLines[1] > v.split('\n').length) this.hlLines = null;
     this.renderGutter();
     this.sync();

@@ -1,5 +1,5 @@
 import type { Page } from '../main';
-import { h, clear, panel, fmt, helpBtn, toast, checkbox, num, select } from '../ui/dom';
+import { h, clear, panel, fmt, helpBtn, toast, checkbox, num, select, prompt as promptDlg } from '../ui/dom';
 import { SimView } from '../ui/simview';
 import { workspace } from '../core/workspace';
 import { compileWorkspace, errorBanner } from './common';
@@ -9,116 +9,12 @@ import { CodeEditor } from '../ui/codeEditor';
 import { download } from '../core/files';
 import { setThumbProvider } from '../core/actions';
 import { thumb } from './viewer';
+import { compileControl, scriptMeta } from '../core/scriptRuntime';
+import { motionsFor, type Motion } from '../data/motions';
+import { go } from '../core/actions';
 
-const TORTOISE_CORE = `// ===== 로봇 거북이 공통 걸음 엔진 (두 거북이 모델 모두: 액추에이터 15개, 같은 순서) =====
-// 액추에이터: 앞왼(yaw,pitch,elbow) 앞오른(…) 뒤왼(yaw,pitch,knee) 뒤오른(…) 목(yaw,pitch,extend)
-const IDX = { front_l: 0, front_r: 3, hind_l: 6, hind_r: 9 };
-const LATERAL = { hind_l: 0.0, front_l: 0.25, hind_r: 0.5, front_r: 0.75 }; // 한 번에 한 다리 (느리고 안정)
-const TROT = { front_l: 0.0, hind_r: 0.0, front_r: 0.5, hind_l: 0.5 };       // 대각선 두 다리씩 (빠름)
-
-// 걸음 정의: stride = 다리별 보폭 배율(+ 앞으로, - 뒤로, 0 제자리), period 주기(s), swing 공중 비율
-function gait(stride, opt = {}) {
-  if (typeof stride === 'number') stride = { front_l: stride, front_r: stride, hind_l: stride, hind_r: stride };
-  return { stride, period: opt.period ?? 4.0, swing: opt.swing ?? 0.25, offset: opt.offset ?? LATERAL, lift: opt.lift ?? 1.0 };
-}
-const WALK = gait(1), BACK = gait(-1);
-const TROT_FWD = gait(1, { period: 2.0, swing: 0.45, offset: TROT });
-const TURN_LEFT = gait({ front_l: -1, hind_l: -1, front_r: 1, hind_r: 1 }, { period: 2.0, swing: 0.45, offset: TROT });
-const TURN_RIGHT = gait({ front_l: 1, hind_l: 1, front_r: -1, hind_r: -1 }, { period: 2.0, swing: 0.45, offset: TROT });
-
-function phase(u, swing) {          // [앞뒤 -1..1, 들기 0..1]
-  u = ((u % 1) + 1) % 1;
-  if (u < swing) { const s = u / swing; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; }
-  return [1 - 2 * (u - swing) / (1 - swing), 0];
-}
-// 네 다리 제어값 쓰기. amp(0..1)로 걸음 전체 크기를 키우고 줄임
-function legs(ctrl, t, g, amp) {
-  for (const leg in IDX) {
-    const i = IDX[leg], side = leg.endsWith('_l') ? 1 : -1;
-    const [fwd, lift] = phase(t / g.period + g.offset[leg], g.swing);
-    const k = g.stride[leg] * amp, L = g.lift * amp;
-    if (leg.startsWith('front')) {
-      ctrl[i] = -side * 0.30 * fwd * k;          // 어깨 yaw: 발 앞뒤
-      ctrl[i + 1] = -0.40 * lift * L;            // 어깨 pitch: 위팔 들기
-      ctrl[i + 2] = 0.40 * lift * L;             // 팔꿈치: 아래팔 수직 유지
-    } else {
-      ctrl[i] = -side * 0.15 * fwd * k;          // 고관절 yaw (보조)
-      ctrl[i + 1] = -0.40 * lift * L;            // 고관절 pitch: 넓적다리 들기
-      ctrl[i + 2] = 0.35 * fwd * k + 0.40 * lift * L; // 무릎: 기둥 앞뒤 + 수직 유지
-    }
-  }
-}
-// 목: yaw 진폭·주기, 끄덕임, 넣고 빼기(-0.07 = 쏙 들어감 .. 0.02)
-function neck(ctrl, t, look = 0.25, lookT = 9, extend = 0, pitch = 0) {
-  ctrl[12] = look * Math.sin(2 * Math.PI * t / lookT);
-  ctrl[13] = pitch + 0.10 * Math.sin(2 * Math.PI * t / 4);
-  ctrl[14] = extend;
-}
-// 움츠리기 k(0..1): 네 다리를 모두 들어 배를 바닥에 내리고 목을 집어넣음
-function crouch(ctrl, k) {
-  for (const leg in IDX) { const i = IDX[leg]; ctrl[i] = 0; ctrl[i + 1] = -0.55 * k; ctrl[i + 2] = 0.55 * k; }
-  ctrl[12] = 0; ctrl[13] = 0.35 * k; ctrl[14] = -0.07 * k;
-}
-const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
-
-// 동작 순서표 실행: [{dur, gait} | {dur, look, lookT} | {dur, crouch: 1}], 구간 경계에서 1초씩 부드럽게 멈춤
-function runPlan(ctrl, t, plan, loop = true) {
-  const total = plan.reduce((a, p) => a + p.dur, 0);
-  let tt = loop ? t % total : Math.min(t, total - 1e-6), p = plan[0];
-  for (p of plan) { if (tt < p.dur) break; tt -= p.dur; }
-  if (p.crouch) { crouch(ctrl, p.crouch * smooth(Math.min(tt / 1.5, (p.dur - tt) / 1.5))); return p; }
-  legs(ctrl, tt, p.gait ?? WALK, p.gait ? smooth(Math.min(tt, p.dur - tt)) : 0);
-  neck(ctrl, tt, p.look ?? 0.25, p.lookT ?? 9);
-  return p;
-}
-// ===== 엔진 끝 =====
-`;
-
-const TRACK_CORE = `// ===== 궤도형 구동부 공통 도우미 =====
-// 액추에이터: 0 = left_drive, 1 = right_drive (궤도 속도 rad/s, -12..12)
-// 센서: sensordata[0..2] 차체 위치, [3..5] 차체 속도(차체 기준, [3]=전진), [6..8] 자이로(rad/s), [9],[10] 좌/우 궤도 속도
-const R = 0.135, MAXW = 12, TRACK = 0.72;          // 바퀴 반지름, 최대 궤도 속도, 유효 궤도 간격
-const yaw = (q) => Math.atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] * q[5] + q[6] * q[6])); // qpos[3..6] 쿼터니언
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-// 원하는 전진 속도 v(m/s)와 회전 속도 w(rad/s, + = 왼쪽)를 좌/우 궤도 속도로 바꿔 넣음 (차동 조향)
-function drive(data, v, w) {
-  let l = (v - w * TRACK / 2) / R, r = (v + w * TRACK / 2) / R;
-  const s = Math.max(1, Math.abs(l) / MAXW, Math.abs(r) / MAXW);
-  data.ctrl[0] = l / s; data.ctrl[1] = r / s;
-}
-// 시뮬레이션을 리셋하면(t가 줄어들면) 상태 변수를 초기화하기 위한 도우미
-let _lastT = -1;
-const wasReset = (t) => { const r = t < _lastT; _lastT = t; return r; };
-// ===== 도우미 끝 =====
-`;
-
-
-const TT_CORE = TORTOISE_CORE + `
-// ===== 궤도 거북이 도우미: 액추에이터 0..14 = 다리·목(위 엔진), 15 = left_drive, 16 = right_drive (rad/s, -11..11)
-// 다리 서보의 0점은 '살짝 접어 든 자세'라 걸음 동작을 그대로 줘도 발이 땅에 닿지 않습니다 (배 아래 궤도로 이동).
-const TR = 0.031, TMAXW = 11, TTRACK = 0.42;    // 바퀴 반지름, 최대 궤도 속도, 유효 궤도 간격(미끄럼 포함)
-const yaw = (q) => Math.atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] * q[5] + q[6] * q[6]));
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-function drive(data, v, w) {                     // v m/s (+ 앞), w rad/s (+ 왼쪽)
-  let l = (v - w * TTRACK / 2) / TR, r = (v + w * TTRACK / 2) / TR;
-  const s = Math.max(1, Math.abs(l) / TMAXW, Math.abs(r) / TMAXW);
-  data.ctrl[15] = l / s; data.ctrl[16] = r / s;
-}
-// 실제 이동에 맞춘 다리 흉내: 전진·후진·회전 속도에 따라 걸음 종류와 빠르기를 고름
-const STEP_V = 0.12;                             // 이 속도(m/s)에서 걸음 한 주기 = gait.period
-let _ph = 0, _lt = 0;
-function mimic(data, t, v, w) {
-  const dt = Math.max(0, Math.min(0.05, t - _lt)); _lt = t;
-  const turn = Math.abs(w) * TTRACK / 2, mag = Math.max(Math.abs(v), turn);
-  const g = Math.abs(v) >= turn ? (v >= 0 ? TROT_FWD : gait(-1, { period: 2.0, swing: 0.45, offset: TROT })) : (w > 0 ? TURN_LEFT : TURN_RIGHT);
-  _ph += dt * Math.min(2.5, mag / STEP_V);
-  legs(data.ctrl, _ph * g.period / 2, g, Math.min(1, mag / 0.04));
-}
-let _lastT = -1;
-const wasReset = (t) => { const r = t < _lastT; _lastT = t; if (r) { _ph = 0; _lt = 0; } return r; };
-// ===== 도우미 끝 =====
-`;
+/** 내 스크립트: 워크스페이스의 scripts/*.js (MJCF 에디터에서 만들고 편집) */
+export const isScriptPath = (p: string) => /\.js$/i.test(p);
 
 const SCRIPT_TEMPLATES: Record<string, { label: string; code: string }> = {
   sine: {
@@ -133,454 +29,46 @@ function control(model, data, t) {
   }
 }`,
   },
-  tracked: {
-    label: '궤도 차량 주행',
-    code: `// 궤도형 구동부: 좌/우 궤도 속도(rad/s)로 차동 조향합니다.
-// 액추에이터 0 = left_drive, 1 = right_drive (범위 -12..12, 1 rad/s ≈ 0.135 m/s)
-// 직진 → 턱 넘기 → 제자리 회전 → 경사로 오르기 순서로 달립니다.
-const plan = [
-  // [지속 시간(s), 왼쪽, 오른쪽]
-  [1.0, 0, 0],      // 정지
-  [5.0, 7, 7],      // 직진: 턱과 경사로를 넘음
-  [1.5, 0, 0],
-  [2.0, 6, -6],     // 제자리 오른쪽 회전
-  [3.0, 7, 4],      // 왼쪽으로 크게 돌기
-  [2.0, -6, -6],    // 후진
-];
-const total = plan.reduce((a, p) => a + p[0], 0);
-
+  sim_named: {
+    label: 'sim 도우미: 이름으로 제어',
+    code: `// sim 도우미로 액추에이터·관절·센서를 번호 대신 이름으로 다룹니다.
+// 아래 이름은 예시입니다. 제어 탭의 슬라이더 옆 이름을 보고 바꾸세요.
 function control(model, data, t) {
-  if (model.nu !== 2) return;      // 궤도형 구동부가 아니면 아무것도 하지 않음
-  let tt = t % total, i = 0;
-  while (tt > plan[i][0]) { tt -= plan[i][0]; i++; }
-  data.ctrl[0] = plan[i][1];
-  data.ctrl[1] = plan[i][2];
+  const name = 'shoulder';                 // ← 액추에이터 이름
+  if (!sim.hasAct(name)) { if (t < 0.01) sim.log("'" + name + "' 액추에이터가 없습니다"); return; }
+  const lo = sim.lo(name), hi = sim.hi(name);
+  sim.set(name, (lo + hi) / 2 + (hi - lo) / 4 * Math.sin(2 * Math.PI * t / 3));
+  if (Math.floor(t) !== Math.floor(t - sim.dt)) sim.log('t=' + Math.floor(t), name + ' =', sim.get(name));
 }`,
   },
-  track_keys: {
-    label: '궤도 차량: 키보드 조종',
-    code: TRACK_CORE + `
-// 키보드로 직접 운전합니다. (뷰 화면을 한 번 클릭한 뒤)
-//   W / S : 전진 / 후진      A / D : 왼쪽 / 오른쪽 회전      Shift : 빠르게
-// 화살표 →, Space, F 키는 플레이그라운드 단축키(한 단계 / 재생 / 화면 맞춤)라 쓰지 않습니다.
-const SPEED = 0.6, FAST = 1.4, TURN = 1.6;   // m/s, m/s, rad/s
-const ACCEL = 2.0;                            // 가속 정도 (클수록 즉각 반응)
-const keys = window.__trackKeys || (window.__trackKeys = {});
-if (!window.__trackKeysOn) {
-  window.__trackKeysOn = true;
-  const ok = (e) => !(e.target.closest && e.target.closest('input, textarea, select, [contenteditable], .cm-editor'));
-  window.addEventListener('keydown', (e) => { if (ok(e)) keys[e.key.toLowerCase()] = true; if (e.key === 'Shift') keys.shift = true; });
-  window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; if (e.key === 'Shift') keys.shift = false; });
-  window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
-}
-let v = 0, w = 0, last = 0;
-function control(model, data, t) {
-  if (model.nu !== 2) return;
-  if (wasReset(t)) { v = 0; w = 0; }
-  const dt = Math.max(0, t - last); last = t;
-  const tv = ((keys.w ? 1 : 0) - (keys.s ? 1 : 0)) * (keys.shift ? FAST : SPEED);
-  const tw = ((keys.a ? 1 : 0) - (keys.d ? 1 : 0)) * TURN;
-  const a = 1 - Math.exp(-ACCEL * dt * 3);
-  v += (tv - v) * a; w += (tw - w) * a;
-  drive(data, v, w);
-}`,
-  },
-  track_waypoints: {
-    label: '궤도 차량: 웨이포인트 따라가기',
-    code: TRACK_CORE + `
-// 차체 위치·방향(qpos)으로 목표 지점까지의 방향 오차를 계산해 따라갑니다 (비례 제어).
-// 오차가 크면 먼저 제자리에서 돌고, 어느 정도 맞으면 전진합니다. POINTS 를 바꿔 경로를 만들어 보세요.
-const POINTS = [[0, -2], [-2, -2], [-2, 0], [0, 0]];   // 2 m 사각형 (장애물 없는 쪽)
-const SPEED = 0.6, TOL = 0.25, KP = 2.5;
-let i = 0;
-function control(model, data, t) {
-  if (model.nu !== 2) return;
-  if (wasReset(t)) i = 0;
-  const q = data.qpos, x = q[0], y = q[1], th = yaw(q);
-  let [gx, gy] = POINTS[i], dist = Math.hypot(gx - x, gy - y);
-  if (dist < TOL) { i = (i + 1) % POINTS.length; [gx, gy] = POINTS[i]; dist = Math.hypot(gx - x, gy - y); console.log('웨이포인트 ' + i + ' → (' + gx + ', ' + gy + ')'); }
-  const err = wrap(Math.atan2(gy - y, gx - x) - th);
-  const v = Math.abs(err) > 0.5 ? 0 : SPEED * Math.cos(err) * Math.min(1, dist / 0.6 + 0.2);
-  drive(data, v, clamp(KP * err, -1.5, 1.5));
-}`,
-  },
-  track_heading: {
-    label: '궤도 차량: 직진 유지 (자이로 보정)',
-    code: TRACK_CORE + `
-// 실제 로봇처럼 왼쪽 모터가 15% 약하다고 가정합니다(MISMATCH). 그대로 두면 왼쪽으로 휘지만,
-// 방향(yaw)과 자이로 각속도로 바로잡아(PD 제어) x축 차선을 따라 곧게 달립니다.
-// CLOSED_LOOP = false 로 바꾸면 보정 없이 달려 10초에 약 1 m 옆으로 벗어나는 것을 비교할 수 있습니다.
-const CLOSED_LOOP = true, MISMATCH = 0.85;
-const SPEED = 0.8, KP = 3.0, KD = 0.3, LANE_K = 1.0;  // LANE_K: y=0 차선으로 돌아오는 정도
-function control(model, data, t) {
-  if (model.nu !== 2) return;
-  const q = data.qpos, th = yaw(q);
-  const ref = CLOSED_LOOP ? clamp(-LANE_K * q[1], -0.5, 0.5) : 0;   // 옆으로 밀리면 차선 쪽을 향함
-  const w = CLOSED_LOOP ? KP * wrap(ref - th) - KD * data.sensordata[8] : 0;
-  drive(data, t < 0.5 ? 0 : SPEED, w);
-  data.ctrl[0] *= MISMATCH;   // 약한 왼쪽 모터 (외란)
-}`,
-  },
-  track_cruise: {
-    label: '궤도 차량: 정속 주행 (속도 PI 제어)',
-    code: TRACK_CORE + `
-// 경사로를 오르거나 턱을 넘을 때 속도가 떨어지지 않도록, 실제 전진 속도(센서)를 재서 궤도 속도를 보정합니다.
-//   궤도 속도 = 목표/R (앞먹임) + KP·오차 + KI·∫오차
-// 그래프 패널에서 chassis_vel 의 첫 값을 띄워 목표 속도와 비교해 보세요. KI = 0 으로 두면 오르막에서 처집니다.
-const TARGET = 0.5, KP = 8, KI = 6;
-let integ = 0, last = 0, lastLog = 0;
-function control(model, data, t) {
-  if (model.nu !== 2) return;
-  if (wasReset(t)) { integ = 0; last = 0; lastLog = 0; }
-  const dt = Math.max(0, t - last); last = t;
-  const vx = data.sensordata[3], e = TARGET - vx;
-  integ = clamp(integ + e * dt, -8 / Math.max(KI, 1e-6), 8 / Math.max(KI, 1e-6));   // 적분 포화 방지
-  const u = TARGET / R + KP * e + KI * integ;
-  const steer = -3 * wrap(yaw(data.qpos));                                   // 방향은 x축 유지
-  const s = steer * TRACK / 2 / R;
-  data.ctrl[0] = clamp(u - s, -MAXW, MAXW); data.ctrl[1] = clamp(u + s, -MAXW, MAXW);
-  if (t - lastLog > 1) { lastLog = t; console.log('t=' + t.toFixed(1) + ' 속도 ' + vx.toFixed(2) + ' m/s (목표 ' + TARGET + ')'); }
-}`,
-  },
-  track_slalom: {
-    label: '궤도 차량: 슬라럼',
-    code: TRACK_CORE + `
-// 목표 방향을 사인파로 흔들고 그 방향을 따라가게 해서(방향 비례 제어) 좌우로 S자를 그리며 달립니다.
-// 회전 속도를 직접 사인파로 주면 평균 방향이 한쪽으로 쏠리지만, 방향을 목표로 주면 축을 따라 갑니다.
-const SPEED = 0.6, AMP = 0.6, PERIOD = 5;   // 진폭(rad), 한 번 왕복 시간(s)
-function control(model, data, t) {
-  if (model.nu !== 2) return;
-  const ref = AMP * Math.sin(2 * Math.PI * t / PERIOD) * Math.min(1, t / 3);
-  drive(data, SPEED, 3 * wrap(ref - yaw(data.qpos)) - 0.2 * data.sensordata[8]);
-}`,
-  },
-  tortoise: {
-    label: '로봇 거북이 걷기',
-    code: `// 에셋 라이브러리의 "로봇 거북이"용 걷기 컨트롤러 (영상과 같은 측면순서 걸음)
-// 한 번에 다리 하나만 들고, 순서: 왼뒤 → 왼앞 → 오른뒤 → 오른앞, 한 주기 4초
-const PERIOD = 4.0, SWING = 0.25;
-const OFFSET = { hind_l: 0.0, front_l: 0.25, hind_r: 0.5, front_r: 0.75 };
-const FRONT_STRIDE = 0.30, FRONT_LIFT = 0.40;   // 앞다리: 어깨 yaw 진폭, 들기
-const HIND_STRIDE = 0.35, HIND_YAW = 0.15, HIND_LIFT = 0.40; // 뒷다리: 무릎(기둥) 진폭, yaw 보조, 들기
-// 액추에이터 순서: 앞왼(yaw,pitch,elbow) 앞오른(…) 뒤왼(yaw,pitch,knee) 뒤오른(…) 목(yaw,pitch,extend)
-const IDX = { front_l: 0, front_r: 3, hind_l: 6, hind_r: 9 };
-
-function phase(t, leg) {           // [앞뒤 -1..1, 들기 0..1]
-  const u = ((t / PERIOD) + OFFSET[leg]) % 1;
-  if (u < SWING) { const s = u / SWING; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; }
-  const s = (u - SWING) / (1 - SWING);
-  return [1 - 2 * s, 0];
-}
-
-function control(model, data, t) {
-  if (model.nu !== 15) return;     // 로봇 거북이 모델이 아니면 아무것도 하지 않음
-  const ramp = Math.min(1, t / 1.5);
-  for (const leg of ['front_l', 'front_r']) {
-    const side = leg.endsWith('_l') ? 1 : -1, [fwd, lift] = phase(t, leg), i = IDX[leg];
-    data.ctrl[i] = -side * FRONT_STRIDE * fwd * ramp;  // 어깨 yaw: 발 앞뒤
-    data.ctrl[i + 1] = -FRONT_LIFT * lift * ramp;      // 어깨 pitch: 위팔 들기
-    data.ctrl[i + 2] = FRONT_LIFT * lift * ramp;       // 팔꿈치: 아래팔 수직 유지
-  }
-  for (const leg of ['hind_l', 'hind_r']) {
-    const side = leg.endsWith('_l') ? 1 : -1, [fwd, lift] = phase(t, leg), i = IDX[leg];
-    data.ctrl[i] = -side * HIND_YAW * fwd * ramp;                     // 고관절 yaw: 보조
-    data.ctrl[i + 1] = -HIND_LIFT * lift * ramp;                       // 고관절 pitch: 넓적다리 들기
-    data.ctrl[i + 2] = (HIND_STRIDE * fwd + HIND_LIFT * lift) * ramp;  // 무릎: 기둥 앞뒤 + 수직 유지
-  }
-  data.ctrl[12] = 0.25 * Math.sin(2 * Math.PI * t / 9);      // 고개 두리번
-  data.ctrl[13] = 0.10 * Math.sin(2 * Math.PI * t / PERIOD); // 끄덕임
-  data.ctrl[14] = 0;                                         // 목 넣고 빼기 (-0.07..0.02)
-}`,
-  },
-  tortoise_back: {
-    label: '로봇 거북이: 뒤로 걷기',
-    code: TORTOISE_CORE + `
-// 보폭 배율을 음수로 주면 같은 걸음 순서로 뒷걸음질합니다. (20초에 약 0.5 m)
-function control(model, data, t) {
-  if (model.nu !== 15) return;
-  legs(data.ctrl, t, BACK, Math.min(1, t / 1.5));
-  neck(data.ctrl, t, 0.15, 6, -0.03);   // 조심스럽게 목을 조금 넣고 뒤로
-}`,
-  },
-  tortoise_turn: {
-    label: '로봇 거북이: 제자리 회전',
-    code: TORTOISE_CORE + `
-// 왼쪽 다리는 뒤로, 오른쪽 다리는 앞으로 밀어 그 자리에서 돕니다 (대각 걸음, 약 8~9°/s).
-// 다리 관절 구조상 완전한 제자리는 아니고, 몸이 반지름 약 0.3 m의 작은 원을 그리며 돕니다.
-// DIR = 1 이면 왼쪽(반시계), -1 이면 오른쪽(시계) 회전
-const DIR = 1;
-function control(model, data, t) {
-  if (model.nu !== 15) return;
-  legs(data.ctrl, t, DIR > 0 ? TURN_LEFT : TURN_RIGHT, Math.min(1, t / 1.5));
-  neck(data.ctrl, t, 0, 9, 0, 0);
-  data.ctrl[12] = 0.35 * DIR;           // 도는 쪽으로 고개를 돌림
-}`,
-  },
-  tortoise_curve: {
-    label: '로봇 거북이: 원 그리며 걷기',
-    code: TORTOISE_CORE + `
-// 안쪽 다리 보폭을 줄이면 그쪽으로 휘어 걷습니다. INNER = 안쪽 보폭 배율 (1 = 직진, 0 = 급회전)
-const INNER = 0.3, LEFT = true;
-const CURVE = gait(LEFT ? { front_l: INNER, hind_l: INNER, front_r: 1, hind_r: 1 }
-                        : { front_l: 1, hind_l: 1, front_r: INNER, hind_r: INNER },
-                   { period: 2.0, swing: 0.45, offset: TROT });
-function control(model, data, t) {
-  if (model.nu !== 15) return;
-  legs(data.ctrl, t, CURVE, Math.min(1, t / 1.5));
-  neck(data.ctrl, t, 0.1, 5);
-  data.ctrl[12] += LEFT ? 0.25 : -0.25;  // 가는 방향을 바라봄
-}`,
-  },
-  tortoise_trot: {
-    label: '로봇 거북이: 빠른 걸음 (대각)',
-    code: TORTOISE_CORE + `
-// 대각선 두 다리(앞왼+뒤오른, 앞오른+뒤왼)를 함께 움직이는 트롯. 측면순서 걸음보다 약 3~4배 빠릅니다.
-// PERIOD 를 줄이면 더 빨라지지만 1.4초 이하에서는 불안정해질 수 있습니다.
-const PERIOD = 2.0;
-const FAST = gait(1, { period: PERIOD, swing: 0.45, offset: TROT });
-function control(model, data, t) {
-  if (model.nu !== 15) return;
-  legs(data.ctrl, t, FAST, Math.min(1, t / 1.5));
-  neck(data.ctrl, t, 0.05, 6, 0.02, -0.1);  // 목을 쭉 빼고 앞을 봄
-}`,
-  },
-  tortoise_hide: {
-    label: '로봇 거북이: 숨었다가 다시 걷기',
-    code: TORTOISE_CORE + `
-// 걷다가 멈춰 다리와 목을 움츠려 배를 바닥에 붙이고(위험 감지!) 잠시 뒤 다시 일어나 걷습니다.
-const PLAN = [
-  { dur: 8, gait: WALK },          // 걷기
-  { dur: 3, look: 0.6, lookT: 3 }, // 멈춰서 두리번
-  { dur: 7, crouch: 1 },           // 등껍질 속으로 숨기 (목 쏙, 배 바닥)
-  { dur: 3, look: 0.4, lookT: 3 }, // 조심스럽게 살피기
+  sim_plan: {
+    label: 'sim 도우미: 순서표(plan)',
+    code: `// 시간 순서표: 구간마다 목표값을 정하고 부드럽게 옮겨 갑니다.
+// sim.plan(t, 단계들) → 지금 단계 { ...단계, tt(단계 안 시간), k(0..1), index }
+const STEPS = [
+  { dur: 2, v: 0.0 },
+  { dur: 2, v: 1.0 },
+  { dur: 2, v: -1.0 },
 ];
 function control(model, data, t) {
-  if (model.nu !== 15) return;
-  runPlan(data.ctrl, t, PLAN);
-}`,
-  },
-  tortoise_patrol: {
-    label: '로봇 거북이: 순찰 미션',
-    code: TORTOISE_CORE + `
-// 동작 순서표(PLAN)를 바꿔 나만의 미션을 만들어 보세요. 순서대로 실행하고 끝나면 반복합니다.
-// gait: WALK, BACK, TROT_FWD, TURN_LEFT, TURN_RIGHT 또는 gait({...}, {...}) 로 직접 정의
-const PLAN = [
-  { dur: 12, gait: WALK },         // 천천히 직진
-  { dur: 10, gait: TURN_LEFT },    // 왼쪽으로 약 90° 회전
-  { dur: 8, gait: TROT_FWD },      // 빠르게 직진
-  { dur: 6, look: 0.6, lookT: 4 }, // 멈춰서 두리번
-  { dur: 10, gait: TURN_RIGHT },   // 오른쪽으로 회전
-  { dur: 6, crouch: 1 },           // 잠깐 쉬기
-];
-let shown = '';
-function control(model, data, t) {
-  if (model.nu !== 15) return;
-  const p = runPlan(data.ctrl, t, PLAN);
-  const name = p.crouch ? '쉬기' : p.gait ? Object.entries({ WALK, BACK, TROT_FWD, TURN_LEFT, TURN_RIGHT }).find(([, g]) => g === p.gait)?.[0] ?? '걸음' : '두리번';
-  if (name !== shown) { shown = name; console.log('순찰: ' + name + ' (t=' + t.toFixed(1) + 's)'); }
-}`,
-  },
-  land_tortoise: {
-    label: '육지거북: 대각 보행 (키보드·데모)',
-    code: `// 에셋 라이브러리의 "육지거북 로봇 (대각 연동)"용 보행 컨트롤러 (액추에이터 19개)
-// 이 모델은 앞다리 sh_pro 하나가 같은 쪽 견대 yaw와 대각선 반대편 뒷다리 hip_pro를 equality로 함께 움직입니다
-// (FL↔HR, FR↔HL). 그래서 대각선 두 다리를 한 쌍으로 함께 들고 내리는 대각 보행을 하고, 두 쌍은 반 주기 어긋납니다.
-//   · 두 다리로 설 때는 무게중심이 남은 두 발을 잇는 대각선 위에 있어야 넘어지지 않습니다.
-//     그래서 앞왼+뒤오른을 드는 동안 몸을 오른쪽으로, 앞오른+뒤왼을 드는 동안 왼쪽으로 옮깁니다
-//     (팔꿈치·무릎을 좌우 반대로 굽혔다 폄). 이게 없으면 들린 앞발 쪽으로 몸이 기울어 발이 끌립니다.
-//   · 좌우 보폭을 따로 줄 수 없으므로(쌍마다 변수 하나) 회전은 디딤 동안 앞발과 뒷발을 좌우 반대로 밀어서 합니다.
-//   · 직진할 때는 출발할 때의 방향을 기억해 몸통 방향(yaw)이 틀어지면 회전 동작으로 바로잡습니다.
-//
-// 조종 (3D 뷰를 한 번 클릭한 뒤):  W / S 전진 / 후진,  A / D 왼쪽 / 오른쪽으로 돌기,  E 고개 숙여 풀 뜯기,  Q 고개 들기
-// 키를 한 번도 누르지 않으면 자동 데모(전진 → 왼쪽으로 돌기 → 전진 → 풀 뜯기 → 후진 → 오른쪽으로 돌기)를 반복합니다.
-
-// ---- 걸음 설정 ----
-const PERIOD = 1.2;   // 한 걸음 주기(s): 두 대각쌍이 한 번씩 드는 시간
-const SWING = 0.45;   // 주기 중 한 쌍이 공중에 있는 비율 (0.5 미만 → 쌍이 바뀔 때 잠깐 네 발 지탱)
-const G = {
-  proCenter: 0.44,  // 앞다리 sh_pro 중심 (연동 유효 범위 0.20..0.68 rad의 가운데)
-  pro: 0.22,        // sh_pro 보폭 진폭 → 견대 yaw ×1.42, 대각 뒷다리 hip_pro ×1.7 이 따라 움직임
-  frontLift: 0.39,  // 앞다리 어깨 거상(들기)
-  hindLift: 0.37,   // 뒷다리 고관절 거상(들기)
-  flexFwd: 0.45,    // 전진할 때 들면서 팔꿈치·무릎을 굽힘 (발을 높이 들어 앞으로 끌어당김)
-  flexBack: 0.0,    // 후진할 때는 굽히지 않음
-  sway: 0.50,       // 몸 좌우 옮기기: 팔꿈치·무릎을 좌우 반대로 굽히는 진폭(rad)
-  swayLead: 0.10,   // 몸 옮기기 타이밍 (주기 비율) — 전진·회전
-  swayLeadBack: -0.25, // 후진할 때의 몸 옮기기 타이밍
-  turnFront: -0.30, // 회전: 디딤 동안 앞발 좌우 밀기 (팔꿈치)
-  turnHind: 0.30,   // 회전: 디딤 동안 뒷발 좌우 밀기 (무릎), 앞발과 반대 방향
-  heading: 1.5,     // 직진 방향 유지 게인 (방향 오차 rad → 회전 명령)
-};
-const SMOOTH = 1.0;  // 속도·회전 명령이 바뀔 때 따라가는 시간 상수(s)
-
-// ---- 액추에이터 번호 (모델의 <actuator> 순서) ----
-//  0 fl_sh_pro  1 fl_sh_elev  2 fl_sh_rot  3 fl_elbow  4 fl_fore_rot
-//  5 fr_sh_pro  6 fr_sh_elev  7 fr_sh_rot  8 fr_elbow  9 fr_fore_rot
-// 10 pelvis_yaw 11 hl_hip_elev 12 hl_hip_rot 13 hl_knee 14 hr_hip_elev 15 hr_hip_rot 16 hr_knee
-// 17 neck_yaw  18 neck_pitch (+ = 고개 듦)
-// 대각쌍: [앞다리 첫 번호, 앞다리 좌(+1)/우(-1), 뒷다리 첫 번호, 뒷다리 좌/우, 위상]
-const PAIRS = [[0, 1, 14, -1, 0.0],   // A = 앞왼 + 뒤오른
-               [5, -1, 11, 1, 0.5]];  // B = 앞오른 + 뒤왼
-// 서 있는 자세 = keyframe "stand"의 관절값
-const STAND = [0.4729, -0.1427, 0.1237, 1.6008, -0.0742,
-               0.4729, -0.1427, 0.1237, 1.6008, -0.0742,
-               0.0,
-               -0.0236, 0.0611, 1.6247,
-               -0.0236, 0.0611, 1.6247,
-               0.0, 0.0];
-
-// ---- 키보드 ----
-const keys = window.__ldKeys || (window.__ldKeys = {});
-if (!window.__ldKeysOn) {
-  window.__ldKeysOn = true;
-  const ok = (e) => !(e.target.closest && e.target.closest('input, textarea, select, [contenteditable], .cm-editor'));
-  window.addEventListener('keydown', (e) => { if (ok(e)) { keys[e.key.toLowerCase()] = true; keys.used = true; } });
-  window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
-  window.addEventListener('blur', () => { for (const k in keys) if (k !== 'used') keys[k] = false; });
-}
-
-// ---- 자동 데모 순서표: [시간(s), 전진(-1..1), 회전(+ 왼쪽, -1..1), 목 동작, 이름] ----
-const PLAN = [
-  [12, 1, 0, 'walk', '전진'],
-  [10, 0, 1, 'walk', '왼쪽으로 돌기'],
-  [10, 1, 0, 'walk', '전진'],
-  [6, 0, 0, 'graze', '풀 뜯기'],
-  [10, -1, 0, 'walk', '후진'],
-  [10, 0, -1, 'walk', '오른쪽으로 돌기'],
-];
-
-const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const yawOf = (q) => Math.atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] * q[5] + q[6] * q[6])); // qpos[3..6] 쿼터니언
-function phase(u) {                 // u(0..1) → [앞뒤 -1..1, 들기 0..1]
-  u = ((u % 1) + 1) % 1;
-  if (u < SWING) { const s = u / SWING; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; } // 공중: 뒤→앞으로 들어 옮김
-  return [1 - 2 * (u - SWING) / (1 - SWING), 0];                                                 // 지면: 앞→뒤로 밀어 몸을 전진
-}
-function planAt(t) {
-  const total = PLAN.reduce((a, p) => a + p[0], 0);
-  let tt = t % total;
-  for (const p of PLAN) { if (tt < p[0]) return p; tt -= p[0]; }
-  return PLAN[0];
-}
-function neckTarget(mode, t, w) {   // [neck_yaw, neck_pitch]
-  if (mode === 'graze') return [0.15 * Math.sin(2 * Math.PI * t / 3), -0.52 + 0.12 * Math.max(0, Math.sin(2 * Math.PI * t / 1.2))]; // 고개 숙여 오물오물
-  if (mode === 'up') return [0.5 * Math.sin(2 * Math.PI * t / 5), 0.45];                                                            // 고개 들고 두리번
-  return [clamp(0.5 * w + 0.15 * Math.sin(2 * Math.PI * t / 7), -0.6, 0.6), 0.05 * Math.sin(4 * Math.PI * t / PERIOD)];            // 도는 쪽을 보고 끄덕
-}
-
-let v = 0, w = 0, last = 0, shown = '', neck = [0, 0], hold = 0, cmdKey = '';
-function control(model, data, t) {
-  if (model.nu !== 19) return;      // 이 육지거북(대각 연동, 액추에이터 19개) 모델이 아니면 아무것도 하지 않음
-  if (t < last) { v = 0; w = 0; shown = ''; neck = [0, 0]; cmdKey = ''; }   // 리셋됨
-  const dt = Math.max(0, t - last); last = t;
-
-  // 목표 명령: 키보드 또는 자동 데모 (처음 1초는 서서 자세 잡기)
-  let tv, tw, mode, name;
-  if (keys.used) {
-    tv = (keys.w ? 1 : 0) - (keys.s ? 1 : 0);
-    tw = (keys.a ? 1 : 0) - (keys.d ? 1 : 0);
-    mode = keys.e ? 'graze' : keys.q ? 'up' : 'walk';
-    if (mode === 'graze') { tv = 0; tw = 0; }
-    name = '키보드';
-  } else {
-    [, tv, tw, mode, name] = planAt(Math.max(0, t - 1));
-    if (t < 1) { tv = 0; tw = 0; mode = 'walk'; }
+  const s = sim.plan(t, STEPS);
+  for (let i = 0; i < model.nu; i++) {
+    const lo = model.actuator_ctrlrange[2 * i], hi = model.actuator_ctrlrange[2 * i + 1];
+    data.ctrl[i] = (lo + hi) / 2 + (hi - lo) / 2 * s.v * sim.smooth(s.k * 3);
   }
-  const a = 1 - Math.exp(-dt / SMOOTH);
-  v += (tv - v) * a; w += (tw - w) * a;
-
-  // 직진 방향 유지: 직진 명령이 시작될 때의 방향을 기억하고, 틀어지면 회전 동작으로 되돌림
-  const yaw = yawOf(data.qpos), key = name + tv + ',' + tw;
-  if (key !== cmdKey || tw !== 0 || tv === 0) hold = yaw;
-  cmdKey = key;
-  const fix = (tv !== 0 && tw === 0) ? clamp(G.heading * wrap(hold - yaw), -0.5, 0.5) : 0;
-  const turn = clamp(w + fix, -1, 1);
-
-  const ramp = clamp((t - 0.3) / 1.5, 0, 1);            // 시작할 때 천천히
-  const amp = Math.max(Math.abs(v), Math.abs(turn));     // 걸음 크기 (0이면 그냥 서 있음)
-  const flex = (v < 0 ? G.flexBack : G.flexFwd) * amp;   // 들 때 팔꿈치·무릎 굽힘
-  const u0 = t / PERIOD;
-  const lead = v < 0 ? G.swayLeadBack : G.swayLead;
-  const sway = Math.sin(2 * Math.PI * (u0 + SWING / 2 - 0.25 - lead)) * amp * G.sway * ramp; // + = 몸을 오른쪽으로 (쌍 A를 드는 동안)
-
-  const c = STAND.slice();
-  for (const [fb, fs, hb, hs, ph] of PAIRS) {
-    const [fwd, lift0] = phase(u0 + ph);
-    const l = lift0 * amp;
-    c[fb] = G.proCenter + G.pro * fwd * v;                                     // 쌍의 앞뒤 (대각 뒷다리·견대는 연동)
-    c[fb + 1] += G.frontLift * l;                                              // 앞다리 들기
-    c[fb + 3] += flex * l + fs * G.turnFront * fwd * turn - fs * sway;         // 팔꿈치: 들기 + 회전 + 몸 옮기기
-    c[hb] += G.hindLift * l;                                                   // 뒷다리 들기
-    c[hb + 2] += flex * l + hs * G.turnHind * fwd * turn - hs * sway;          // 무릎: 들기 + 회전 + 몸 옮기기
-  }
-  // 목: 목표 자세로 부드럽게 (0.4 s 시간 상수)
-  const nt = neckTarget(mode, t, w), b = 1 - Math.exp(-dt / 0.4);
-  for (let k = 0; k < 2; k++) { neck[k] += (nt[k] - neck[k]) * b; c[17 + k] = neck[k]; }
-
-  for (let k = 0; k < 19; k++) {
-    const lo = model.actuator_ctrlrange[2 * k], hi = model.actuator_ctrlrange[2 * k + 1];
-    data.ctrl[k] = clamp(c[k], lo, hi);
-  }
-  if (name !== shown) { shown = name; console.log('육지거북(대각): ' + name + ' (t=' + t.toFixed(1) + 's)'); }
 }`,
   },
-  tt_keys: {
-    label: '궤도 거북이: 키보드 조종',
-    code: TT_CORE + `
-// 에셋 라이브러리의 "궤도 거북이"용. 배 아래 궤도로 달리고, 다리는 공중에서 걷는 흉내만 냅니다.
-//   W / S : 전진 / 후진      A / D : 왼쪽 / 오른쪽 회전      Shift : 빠르게      (뷰 화면을 한 번 클릭한 뒤)
-const SPEED = 0.12, FAST = 0.3, TURN = 0.8, ACCEL = 2.0;
-const keys = window.__trackKeys || (window.__trackKeys = {});
-if (!window.__trackKeysOn) {
-  window.__trackKeysOn = true;
-  const ok = (e) => !(e.target.closest && e.target.closest('input, textarea, select, [contenteditable], .cm-editor'));
-  window.addEventListener('keydown', (e) => { if (ok(e)) keys[e.key.toLowerCase()] = true; if (e.key === 'Shift') keys.shift = true; });
-  window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; if (e.key === 'Shift') keys.shift = false; });
-  window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
-}
-let v = 0, w = 0, last = 0;
+  sim_keys: {
+    label: 'sim 도우미: 키보드 조종',
+    code: `// 키보드로 첫 두 액추에이터를 조종합니다 (3D 뷰를 한 번 클릭한 뒤 W/S, A/D).
+let a = 0, b = 0, last = 0;
 function control(model, data, t) {
-  if (model.nu !== 17) return;      // 궤도 거북이 모델이 아니면 아무것도 하지 않음
-  if (wasReset(t)) { v = 0; w = 0; last = 0; }
-  const dt = Math.max(0, t - last); last = t;
-  const tv = ((keys.w ? 1 : 0) - (keys.s ? 1 : 0)) * (keys.shift ? FAST : SPEED);
-  const tw = ((keys.a ? 1 : 0) - (keys.d ? 1 : 0)) * TURN;
-  const a = 1 - Math.exp(-ACCEL * dt * 3);
-  v += (tv - v) * a; w += (tw - w) * a;
-  drive(data, v, w);
-  mimic(data, t, v, w);
-  neck(data.ctrl, t, 0.25 + 0.3 * Math.abs(w), 6);   // 돌 때는 고개도 그쪽으로
-  if (Math.abs(w) > 0.05) data.ctrl[12] = Math.max(-0.6, Math.min(0.6, 0.5 * w));
-}`,
-  },
-  tt_patrol: {
-    label: '궤도 거북이: 순찰 미션',
-    code: TT_CORE + `
-// 순서표대로 달리고 돌고 멈추고 숨습니다. 다리는 실제 이동 속도에 맞춰 걷는 흉내를 냅니다.
-// v: 전진 속도(m/s, - 후진), w: 회전(rad/s, + 왼쪽), look: 두리번 세기, crouch: 등껍질 속으로 숨기
-const PLAN = [
-  { dur: 10, v: 0.12, w: 0 },            // 천천히 직진
-  { dur: 4, v: 0, w: 0.8 },              // 제자리에서 왼쪽으로
-  { dur: 8, v: 0.25, w: 0 },             // 빠르게 직진
-  { dur: 4, v: 0, w: 0, look: 0.6 },     // 멈춰서 두리번
-  { dur: 10, v: 0.12, w: -0.35 },        // 오른쪽으로 크게 돌기
-  { dur: 6, v: 0, w: 0, crouch: 1 },     // 숨기
-  { dur: 5, v: -0.08, w: 0 },            // 살금살금 후진
-];
-let shown = -1;
-function control(model, data, t) {
-  if (model.nu !== 17) return;
-  wasReset(t);
-  const total = PLAN.reduce((a, p) => a + p.dur, 0);
-  let tt = t % total, k = 0;
-  while (tt >= PLAN[k].dur) { tt -= PLAN[k].dur; k++; }
-  const p = PLAN[k], e = smooth(Math.min(tt, p.dur - tt));   // 구간 경계에서 1초씩 부드럽게
-  const v = (p.v ?? 0) * e, w = (p.w ?? 0) * e;
-  drive(data, v, w);
-  if (p.crouch) crouch(data.ctrl, smooth(Math.min(tt / 1.5, (p.dur - tt) / 1.5)));
-  else { mimic(data, t, v, w); neck(data.ctrl, t, p.look ?? 0.25, p.look ? 3 : 9); }
-  if (k !== shown) { shown = k; console.log('순찰 ' + (k + 1) + '/' + PLAN.length + ' (t=' + t.toFixed(1) + 's)'); }
+  const dt = t - last; last = t;
+  const k = 1 - Math.exp(-dt / 0.2);           // 부드럽게 따라가기
+  a += ((sim.key('w') ? 1 : 0) - (sim.key('s') ? 1 : 0) - a) * k;
+  b += ((sim.key('a') ? 1 : 0) - (sim.key('d') ? 1 : 0) - b) * k;
+  if (model.nu > 0) sim.setFrac(0, 0.5 + 0.5 * a);
+  if (model.nu > 1) sim.setFrac(1, 0.5 + 0.5 * b);
 }`,
   },
   pd: {
@@ -641,6 +129,10 @@ export const playgroundPage: Page = {
     let names: Names;
     let ctrlSliders: { inp: HTMLInputElement; val: HTMLElement }[] = [];
     let script: ((m: MjModel, d: MjData, t: number) => void) | null = null;
+    /** 실행 중인 스크립트: 모델을 다시 불러오면 같은 코드로 다시 만든다 */
+    let active: { code: string; label: string; kind: 'motion' | 'mine' | 'tab'; id: string } | null = null;
+    let motionLog: string[] = [];
+    let motionUI: { refresh: () => void; log: () => void } | null = null;
     let scriptErr: HTMLElement;
     let chart: LiveChart;
     let signals: { label: string; get: (d: MjData) => number }[] = [];
@@ -696,6 +188,7 @@ export const playgroundPage: Page = {
       const m = model!;
       const box = h('div');
       ctrlSliders = [];
+      box.appendChild(buildMotions());
       if (!m.nu) box.appendChild(panel('액추에이터', 'concept-actuators', h('p', { class: 'muted' }, '이 모델에는 액추에이터가 없습니다. Ctrl+드래그로 바디를 끌거나, MJCF 에디터에서 <actuator>를 추가해 보세요.')));
       else {
         const grid = h('div', { class: 'slider-grid' });
@@ -721,6 +214,74 @@ export const playgroundPage: Page = {
       box.appendChild(panel('마우스로 힘 가하기', 'view-controls', h('p', { class: 'small' }, h('b', null, 'Ctrl + 왼쪽 드래그'), '로 바디를 잡아당길 수 있습니다. 노란 선이 가해지는 스프링 힘을 나타냅니다. 바디를 클릭하면 선택(하이라이트)됩니다.')));
       return box;
     };
+    // ---------- 동작 (모델별 내장 동작 + 내 스크립트) ----------
+    const startScript = (code: string, label: string, kind: 'motion' | 'mine' | 'tab', id: string, reset = true): boolean => {
+      try {
+        if (reset) { view.reset(); chart?.clear(); }
+        motionLog = [];
+        script = compileControl(code, model!, (msg) => { motionLog.push(msg); if (motionLog.length > 60) motionLog.shift(); motionUI?.log(); });
+        active = { code, label, kind, id };
+        if (!view.running) { view.running = true; syncTransport(); }
+        motionUI?.refresh(); syncScriptTab();
+        return true;
+      } catch (e: any) {
+        script = null; active = null;
+        toast(`${label}: ${e.message}`, 'error', 5000);
+        motionUI?.refresh(); syncScriptTab();
+        return false;
+      }
+    };
+    const stopScript = () => {
+      script = null; active = null;
+      const m = model, d = view.data;
+      if (m && d) {                                  // 제어 입력을 키프레임 값(없으면 0)으로 되돌림
+        for (let i = 0; i < m.nu; i++) d.ctrl[i] = m.nkey ? m.key_ctrl[i] : 0;
+      }
+      syncCtrl(true); motionUI?.refresh(); syncScriptTab();
+    };
+    let syncScriptTab = () => {};
+    const myScripts = () => [...workspace.files.keys()].filter(isScriptPath).sort().map((p) => ({ path: p, code: workspace.readText(p), ...scriptMeta(workspace.readText(p), p.replace(/^.*\//, '').replace(/\.js$/i, '')) }));
+    const buildMotions = () => {
+      const m = model!;
+      const motions: Motion[] = motionsFor(m, (i) => names.actuator(i), workspace.source);
+      const list = h('div', { class: 'motion-grid' });
+      const mine = h('div', { class: 'motion-grid' });
+      const status = h('div', { class: 'motion-status' });
+      const logEl = h('pre', { class: 'motion-log' });
+      const btn = (label: string, desc: string, keys: string | undefined, kind: 'motion' | 'mine', id: string, code: () => string, extra?: HTMLElement) => {
+        const b = h('button', { class: 'motion-btn', 'data-id': kind + ':' + id, tip: desc + (keys ? `\n⌨ ${keys}` : '') },
+          h('b', null, label), desc ? h('small', null, desc) : null, keys ? h('small', { class: 'keys' }, '⌨ ' + keys) : null);
+        b.onclick = () => { if (active && active.kind === kind && active.id === id) stopScript(); else startScript(code(), label, kind, id); };
+        return extra ? h('div', { class: 'motion-wrap' }, b, extra) : b;
+      };
+      for (const mo of motions) list.appendChild(btn(mo.name, mo.desc, mo.keys, 'motion', mo.id, () => mo.code));
+      const renderMine = () => {
+        clear(mine);
+        for (const s of myScripts()) {
+          const edit = h('button', { class: 'icon-btn small', tip: 'MJCF 에디터에서 편집', onclick: (e: MouseEvent) => { e.stopPropagation(); sessionStorage.setItem('edOpen', s.path); go('editor'); } }, '✎');
+          mine.appendChild(btn(s.name, s.desc, s.keys, 'mine', s.path, () => workspace.readText(s.path), edit));
+        }
+        if (!mine.childElementCount) mine.appendChild(h('p', { class: 'muted small' }, '아직 없습니다. MJCF 에디터 → 파일 → ', h('b', null, '+ 새 스크립트'), ' 로 만들거나, 스크립트 탭의 ', h('b', null, '💾 내 스크립트로 저장'), '을 쓰세요.'));
+      };
+      renderMine();
+      const refresh = () => {
+        for (const el of Array.from(box.querySelectorAll<HTMLElement>('.motion-btn'))) el.classList.toggle('on', !!active && el.dataset.id === active.kind + ':' + active.id);
+        clear(status);
+        if (active) status.append(h('span', { class: 'badge on' }, '▶ 실행 중'), ' ', h('b', null, active.label), ' ', h('button', { class: 'btn small', onclick: stopScript }, '■ 정지'), ' ', h('button', { class: 'btn small', tip: '처음부터 다시 (리셋 후 실행)', onclick: () => active && startScript(active.code, active.label, active.kind, active.id) }, '↺ 처음부터'));
+        else status.append(h('span', { class: 'muted small' }, '버튼을 누르면 리셋 후 그 동작을 실행합니다. 같은 버튼을 다시 누르면 멈춥니다.'));
+        logEl.style.display = active && motionLog.length ? '' : 'none';
+      };
+      const log = () => { logEl.textContent = motionLog.slice(-6).join('\n'); logEl.style.display = motionLog.length ? '' : 'none'; };
+      const box = h('div', null,
+        panel(`🎬 동작${motions.length ? ` (${motions.length})` : ''}`, 'playground-motions',
+          motions.length ? list : h('p', { class: 'muted small' }, '이 모델에 맞는 내장 동작이 없습니다. 아래 "내 스크립트"나 스크립트 탭에서 직접 만들어 보세요.'),
+          status, logEl),
+        panel('📜 내 스크립트', 'playground-script', mine));
+      motionUI = { refresh, log };
+      refresh(); log();
+      return box;
+    };
+
     const syncCtrl = (force = false) => {
       if (!view.data) return;
       ctrlSliders.forEach((s, i) => {
@@ -841,28 +402,38 @@ export const playgroundPage: Page = {
       scriptErr = h('div', { class: 'script-err' });
       const status = h('span', { class: 'badge' }, '꺼짐');
       const run = () => {
-        try {
-          localStorage.setItem('pgScript', ed.value);
-          const f = new Function(`"use strict";\n${ed.value}\n;return typeof control === 'function' ? control : null;`)();
-          if (!f) throw new Error('control(model, data, t) 함수를 찾을 수 없습니다');
-          script = f;
-          scriptErr.textContent = '';
-          status.textContent = '실행 중'; status.classList.add('on');
-          if (!view.running) { view.running = true; syncTransport(); }
-          toast('컨트롤러 스크립트를 적용했습니다', 'ok', 1500);
-        } catch (e: any) { scriptErr.textContent = '오류: ' + e.message; script = null; status.textContent = '오류'; status.classList.remove('on'); }
+        localStorage.setItem('pgScript', ed.value);
+        scriptErr.textContent = '';
+        if (startScript(ed.value, '스크립트 탭', 'tab', 'tab', false)) toast('컨트롤러 스크립트를 적용했습니다', 'ok', 1500);
+        else scriptErr.textContent = '오류 — 위 알림을 확인하세요';
       };
-      const stop = () => { script = null; status.textContent = '꺼짐'; status.classList.remove('on'); };
-      stopScriptUI = (msg) => { stop(); scriptErr.textContent = msg; status.textContent = '오류'; };
+      const stop = () => { if (active?.kind === 'tab') stopScript(); };
+      syncScriptTab = () => {
+        const on = active?.kind === 'tab';
+        status.textContent = on ? '실행 중' : active ? `동작 실행 중: ${active.label}` : '꺼짐';
+        status.classList.toggle('on', !!active);
+      };
+      stopScriptUI = (msg) => { stopScript(); scriptErr.textContent = msg; status.textContent = '오류'; };
+      const saveMine = async () => {
+        const meta = scriptMeta(ed.value, '');
+        const n = await promptDlg('내 스크립트로 저장', '파일 이름 (scripts/ 폴더에 저장, MJCF 에디터에서 편집)', meta.name ? meta.name.replace(/[^\w가-힣-]+/g, '_') : 'my_motion');
+        if (!n) return;
+        const path = 'scripts/' + n.replace(/\.js$/i, '') + '.js';
+        workspace.writeFile(path, ed.value.startsWith('// @name') ? ed.value : `// @name ${n}\n` + ed.value, true);
+        workspace.emit('script');
+        toast(`${path} 에 저장했습니다 — 제어 탭의 "내 스크립트"에 나타납니다`, 'ok', 3000);
+      };
       ed.onSave = run;
       const tpl = h('select', { class: 'input' }, h('option', { value: '' }, '예제 템플릿…'), ...Object.entries(SCRIPT_TEMPLATES).map(([k, v]) => h('option', { value: k }, v.label))) as HTMLSelectElement;
       tpl.onchange = () => { if (tpl.value) { ed.value = SCRIPT_TEMPLATES[tpl.value].code; tpl.value = ''; } };
+      syncScriptTab();
       return h('div', null, panel('컨트롤러 스크립트', 'playground-script',
-        h('p', { class: 'small muted' }, h('code', null, 'function control(model, data, t)'), ' 가 매 물리 스텝마다 호출됩니다. data.ctrl[i]에 제어 입력을 쓰세요. Ctrl+S = 적용'),
-        h('div', { class: 'row gap' }, h('button', { class: 'btn primary small', onclick: run }, '▶ 적용'), h('button', { class: 'btn small', onclick: stop }, '■ 중지'), tpl, status),
+        h('p', { class: 'small muted' }, h('code', null, 'function control(model, data, t)'), ' 가 매 물리 스텝마다 호출됩니다. data.ctrl[i] 에 쓰거나 ', h('code', null, "sim.set('이름', 값)"), ' 처럼 이름으로 제어하세요. Ctrl+S = 적용'),
+        h('div', { class: 'row gap wrap' }, h('button', { class: 'btn primary small', onclick: run }, '▶ 적용'), h('button', { class: 'btn small', onclick: stop }, '■ 중지'), tpl,
+          h('button', { class: 'btn small', tip: '워크스페이스의 scripts/ 폴더에 저장합니다. 제어 탭의 "내 스크립트" 버튼으로 실행하고, MJCF 에디터에서 편집할 수 있습니다', onclick: saveMine }, '💾 내 스크립트로 저장'), status),
         host, scriptErr));
     };
-    let stopScriptUI: (msg: string) => void = () => {};
+    let stopScriptUI: (msg: string) => void = () => stopScript();
 
     // ---------- record ----------
     const buildRec = () => {
@@ -921,7 +492,7 @@ export const playgroundPage: Page = {
       if (activeTab === 'rec' && recInfo && recording && frameN % 15 === 0) recInfo.textContent = `녹화 중… ${recording.length}행`;
     });
 
-    const load = (keepCam = false) => {
+    const load = (keepCam = false, reason = '') => {
       clear(msg);
       tabCache.clear();
       const r = compileWorkspace();
@@ -930,13 +501,28 @@ export const playgroundPage: Page = {
       view.setModel(r.model, keepCam);
       model = view.model;
       names = new Names(model);
+      motionUI = null;
+      if (active) {                                   // 실행 중이던 스크립트를 새 모델로 다시 만듦 (프로젝트를 바꾸면 정지)
+        if (reason === 'load') { script = null; active = null; }
+        else { const a = active; startScript(a.code, a.label, a.kind, a.id, false); }
+      }
       view.running = wasRunning;
       syncTransport();
       showTab(activeTab);
     };
     load();
 
-    const off = workspace.on((reason) => { if (reason !== 'rename') load(reason === 'edit'); });
+    const off = workspace.on((reason) => {
+      if (reason === 'script') { if (activeTab === 'ctrl') { tabCache.delete('ctrl'); showTab('ctrl'); } return; }   // 내 스크립트 목록만 갱신
+      if (reason !== 'rename') load(reason === 'edit', reason);
+    });
+    // MJCF 에디터의 "▶ 플레이그라운드에서 실행"
+    const pending = sessionStorage.getItem('pgRunScript');
+    if (pending && model) {
+      sessionStorage.removeItem('pgRunScript');
+      const code = workspace.readText(pending);
+      if (code) startScript(code, scriptMeta(code, pending).name, 'mine', pending);
+    }
     const key = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;

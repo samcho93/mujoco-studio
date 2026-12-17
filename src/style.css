@@ -166,6 +166,17 @@ table.kv.ref td { white-space: normal; padding-bottom: 6px; }
 .chart-legend i { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; }
 .script-ed { height: 300px; position: relative; }
 .script-err { color: var(--err); font: 12px var(--mono); white-space: pre-wrap; }
+.motion-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.motion-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg3); color: var(--fg); cursor: pointer; width: 100%; min-height: 100%; }
+.motion-btn:hover { border-color: var(--accent); }
+.motion-btn.on { border-color: var(--ok); background: #183a29; }
+.motion-btn b { font-size: 12.5px; }
+.motion-btn small { font-size: 11px; color: var(--fg2); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.motion-btn small.keys { color: var(--accent); -webkit-line-clamp: 1; }
+.motion-wrap { position: relative; }
+.motion-wrap .icon-btn { position: absolute; top: 3px; right: 3px; }
+.motion-status { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-height: 26px; }
+.motion-log { margin: 6px 0 0; padding: 6px 8px; background: var(--bg); border-radius: 6px; font: 11.5px var(--mono); color: var(--fg2); white-space: pre-wrap; max-height: 110px; overflow: auto; }
 
 /* ---------- code editor ---------- */
 .code-editor { display: flex; height: 100%; background: #0d1117; border-radius: 6px; overflow: hidden; font: 12.5px/19px var(--mono); position: relative; border: 1px solid var(--line); }

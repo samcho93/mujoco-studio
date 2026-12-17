@@ -29,11 +29,23 @@ export function highlightXML(src: string): string {
   return out + escapeHtml(src.slice(last));
 }
 
-function highlightJS(src: string): string {
-  return escapeHtml(src)
-    .replace(/(\/\/[^\n]*)/g, '<span class="x-com">$1</span>')
-    .replace(/\b(function|const|let|var|return|if|else|for|while|Math|new)\b/g, '<span class="x-tag">$1</span>')
-    .replace(/\b(\d+\.?\d*)\b/g, '<span class="x-num">$1</span>');
+const JS_KW = new Set(['function', 'const', 'let', 'var', 'return', 'if', 'else', 'for', 'while', 'do', 'of', 'in', 'new', 'break', 'continue', 'switch', 'case', 'default', 'true', 'false', 'null', 'undefined', 'typeof', 'this', 'try', 'catch', 'throw']);
+/** 간단한 JS 구문 강조: 주석·문자열·키워드·숫자 (토큰 단위라 HTML 엔티티를 깨뜨리지 않음) */
+export function highlightJS(src: string): string {
+  const re = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|('(?:\\.|[^'\\\n])*'?|"(?:\\.|[^"\\\n])*"?|`(?:\\.|[^`\\])*`?)|\b(\d+\.?\d*(?:e-?\d+)?)\b|\b([A-Za-z_$][\w$]*)\b/g;
+  let out = '', last = 0, m: RegExpExecArray | null;
+  while ((m = re.exec(src))) {
+    out += escapeHtml(src.slice(last, m.index));
+    const t = escapeHtml(m[0]);
+    if (m[1]) out += `<span class="x-com">${t}</span>`;
+    else if (m[2]) out += `<span class="x-str">${t}</span>`;
+    else if (m[3]) out += `<span class="x-num">${t}</span>`;
+    else if (JS_KW.has(m[4])) out += `<span class="x-tag">${t}</span>`;
+    else if (m[4] === 'sim' || m[4] === 'Math') out += `<span class="x-attr">${t}</span>`;
+    else out += t;
+    last = re.lastIndex;
+  }
+  return out + escapeHtml(src.slice(last));
 }
 
 export function renderMarkdown(md: string): string {

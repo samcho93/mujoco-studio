@@ -13,6 +13,8 @@ import { pickFiles, formatBytes, download } from '../core/files';
 import { go, exportZip } from '../core/actions';
 import { findElement, MjcfAttr } from '../data/mjcfRef';
 import { highlightXML } from '../ui/markdown';
+import { STARTERS, NEW_SCRIPT } from '../data/starters';
+import { checkSyntax } from '../core/scriptRuntime';
 import {
   XDoc, XNode, parseXML, attr, nums, nodeAt, ancestors, inside, setAttrs, insertChild, insertAfter, removeNode, moveNode,
   nodeSource, uniqueName, tagForMapping, nodeForName, compilerOf, readOrient, orientAttrs, fmtN, fmtV, lineOf, TAG_PREFIX,
@@ -96,7 +98,8 @@ export const editorPage: Page = {
     const filesWrap = h('div', { class: 'ved-pane', style: 'display:none' }, filesEl,
       h('div', { class: 'row gap wrap pad' },
         h('button', { class: 'btn small', tip: '메시/텍스처/XML 파일 추가', onclick: addFiles }, '+ 추가'),
-        h('button', { class: 'btn small', tip: '새 XML 파일 (include 용)', onclick: newFile }, '+ 새 XML')));
+        h('button', { class: 'btn small', tip: '새 XML 파일 (include 용)', onclick: newFile }, '+ 새 XML'),
+        h('button', { class: 'btn small', tip: '새 컨트롤러 스크립트 (scripts/*.js) — 플레이그라운드 제어 탭의 "내 스크립트" 버튼으로 실행됩니다', onclick: newScript }, '+ 새 스크립트')));
     const leftTabs = tabs(['구조', '파일'], (i) => { outlineWrap.style.display = i === 0 ? '' : 'none'; filesWrap.style.display = i === 1 ? '' : 'none'; });
 
     const inspEl = h('div', { class: 'ved-insp' });
@@ -106,17 +109,36 @@ export const editorPage: Page = {
     const edHost = h('div', { class: 'ed-host' });
     const consoleEl = h('div', { class: 'console' });
     const statusEl = h('span', { class: 'muted small' });
+    const xmlEls: HTMLElement[] = [], jsEls: HTMLElement[] = [];
+    const xmlOnly = (e: HTMLElement) => (xmlEls.push(e), e);
+    const jsOnly = (e: HTMLElement) => (jsEls.push(e), e);
+    const JS_SNIPPETS: { label: string; code: string }[] = [
+      { label: '액추에이터에 쓰기', code: "sim.set('이름', 0.5);" },
+      { label: '사인파 입력', code: "sim.set('이름', 0.5 * Math.sin(2 * Math.PI * t / 2));" },
+      { label: '관절 PD 제어', code: "sim.set('모터', 20 * (목표 - sim.qpos('관절')) - 2 * sim.qvel('관절'));" },
+      { label: '센서 읽기', code: "const v = sim.sensor('센서');" },
+      { label: '바디 위치·방향', code: "const p = sim.pos('바디'), yaw = sim.yaw('바디');" },
+      { label: '키보드 (W/S)', code: "const go = (sim.key('w') ? 1 : 0) - (sim.key('s') ? 1 : 0);" },
+      { label: '1초마다 로그', code: "if (Math.floor(t) !== Math.floor(t - sim.dt)) sim.log('t =', t);" },
+      { label: '순서표 (plan)', code: "const STEPS = [{ dur: 2, v: 0 }, { dur: 2, v: 1 }];\n// control 안에서:\nconst s = sim.plan(t, STEPS);   // s.v, s.k(0..1), s.index" },
+      { label: '부드럽게 따라가기 (1차 필터)', code: "// 바깥에: let y = 0, last = 0;\nconst dt = t - last; last = t;\ny += (목표 - y) * (1 - Math.exp(-dt / 0.3));" },
+    ];
+    const jsSnippetSel = h('select', { class: 'input small', tip: '커서 위치에 sim 도우미 코드 조각을 삽입합니다' }, h('option', { value: '' }, '➕ 코드 조각…'),
+      ...JS_SNIPPETS.map((s, i) => h('option', { value: String(i) }, s.label))) as HTMLSelectElement;
+    jsSnippetSel.onchange = () => { const i = parseInt(jsSnippetSel.value); if (!isNaN(i)) ed.insert(JS_SNIPPETS[i].code); jsSnippetSel.value = ''; };
     const snippetSel = h('select', { class: 'input small', tip: '커서 위치에 MJCF 코드 조각을 삽입합니다' }, h('option', { value: '' }, '➕ 스니펫…'),
       ...[...new Set(SNIPPETS.map((s) => s.group))].map((g) => h('optgroup', { label: g }, ...SNIPPETS.map((s, i) => (s.group === g ? h('option', { value: String(i) }, s.label) : null))))) as HTMLSelectElement;
     const codeBar = h('div', { class: 'ed-toolbar' },
       helpBtn('editor'),
       h('button', { class: 'btn primary small', tip: '컴파일해서 3D에 반영 (Ctrl+S)', onclick: () => apply(true) }, '✔ 적용'),
       checkbox('자동', autoApply, (v) => { autoApply = v; localStorage.setItem('edAuto', v ? '1' : '0'); }, '입력을 멈추면 자동으로 컴파일합니다'),
-      h('button', { class: 'btn small', tip: 'XML 들여쓰기 정리', onclick: () => { try { commit(formatXML(ed.value)); } catch (e: any) { toast(e.message, 'error'); } } }, '⇥ 포맷'),
-      snippetSel,
-      h('button', { class: 'btn small', tip: 'MuJoCo가 해석한 결과를 표준 MJCF로 다시 저장 (include 병합, 기본값 정리 — mj_saveLastXML)', onclick: canonical }, '♻'),
+      xmlOnly(h('button', { class: 'btn small', tip: 'XML 들여쓰기 정리', onclick: () => { try { commit(formatXML(ed.value)); } catch (e: any) { toast(e.message, 'error'); } } }, '⇥ 포맷')),
+      xmlOnly(snippetSel),
+      xmlOnly(h('button', { class: 'btn small', tip: 'MuJoCo가 해석한 결과를 표준 MJCF로 다시 저장 (include 병합, 기본값 정리 — mj_saveLastXML)', onclick: canonical }, '♻')),
+      jsOnly(jsSnippetSel),
+      jsOnly(h('button', { class: 'btn small primary', tip: '저장하고 플레이그라운드에서 이 스크립트를 바로 실행합니다 (리셋 후 시작)', onclick: runScriptInPlayground }, '▶ 플레이그라운드에서 실행')),
       h('div', { class: 'grow' }),
-      h('button', { class: 'btn small', tip: '현재 파일만 다운로드', onclick: () => download(current.split('/').pop()!, ed.value, 'application/xml') }, '⬇'),
+      h('button', { class: 'btn small', tip: '현재 파일만 다운로드', onclick: () => download(current.split('/').pop()!, ed.value, isScript() ? 'text/javascript' : 'application/xml') }, '⬇'),
       h('button', { class: 'btn small', tip: '프로젝트 전체를 zip으로', onclick: () => { apply(false); exportZip(); } }, 'zip'));
     snippetSel.onchange = () => { const i = parseInt(snippetSel.value); if (!isNaN(i)) ed.insertSnippet(SNIPPETS[i].code); snippetSel.value = ''; };
 
@@ -144,6 +166,7 @@ export const editorPage: Page = {
       h('button', { class: 'vt-btn', tip: '선택 요소로 카메라 이동 (F)', onclick: () => focusSel() }, h('span', null, '⌖'), h('small', null, '초점')),
       h('span', { class: 'vt-sep' }), undoBtn, redoBtn,
       h('div', { class: 'grow' }),
+      h('button', { class: 'vt-btn', tip: '새 프로젝트를 템플릿에서 시작합니다 (현재 프로젝트를 닫음)', onclick: () => newProject() }, h('span', null, '📄'), h('small', null, '새로 만들기')),
       h('button', { class: 'vt-btn', tip: '현재 모델로 물리 시뮬레이션 (플레이그라운드)', onclick: () => { apply(true); go('playground'); } }, h('span', null, '▶'), h('small', null, '시뮬레이션')));
     const viewHost = h('div', { class: 'ved-view' });
     const hintEl = h('div', { class: 'ved-hint' });
@@ -218,6 +241,13 @@ export const editorPage: Page = {
     };
 
     function isMain() { return current === workspace.main && /\.(xml|mjcf)$/i.test(current); }
+    function isScript() { return /\.js$/i.test(current); }
+    function syncFileMode() {
+      const js = isScript();
+      ed.setLang(js ? 'js' : 'xml');
+      for (const e of xmlEls) e.style.display = js ? 'none' : '';
+      for (const e of jsEls) e.style.display = js ? '' : 'none';
+    }
 
     /** Replace the main XML with an edited version (one undo step) and recompile. Selects the element starting at `selectAt` if given. */
     function commit(text: string, selectAt?: number | null, pushUndo = true) {
@@ -241,6 +271,15 @@ export const editorPage: Page = {
     let selfEmit = false;
     function apply(explicit: boolean, selectAt?: number | null) {
       clearTimeout(timer);
+      if (isScript()) {                                   // 스크립트: 저장 + 문법 검사만 (모델은 그대로)
+        if (workspace.readText(current) !== ed.value) { selfEmit = true; workspace.writeFile(current, ed.value, true); workspace.emit('script'); selfEmit = false; }
+        dirty = false;
+        const err = checkSyntax(ed.value);
+        ed.setError(err?.line ?? -1);
+        if (err) { log('err', '스크립트 오류: ' + err.msg, err.line); statusEl.textContent = '스크립트 오류'; if (explicit) toast('스크립트 오류 — 콘솔을 확인하세요', 'error', 2000); }
+        else { log('ok', `✔ 문법 확인 완료 — 저장됨 (${current}). 플레이그라운드 제어 탭의 "내 스크립트"에서 실행하거나 ▶ 플레이그라운드에서 실행을 누르세요.`); statusEl.textContent = '저장됨'; if (explicit) toast('저장했습니다', 'ok', 1000); }
+        return;
+      }
       const prevSel = sel ? { start: sel.start, tag: sel.tag, path: pathOf(sel) } : null;
       if (/\.(xml|mjcf|urdf)$/i.test(current)) {
         selfEmit = true;
@@ -945,6 +984,7 @@ export const editorPage: Page = {
       current = p;
       ed.value = workspace.readText(p);
       undoStack.length = 0; redoStack.length = 0;
+      syncFileMode();
       renderFiles();
       apply(false);
       refreshToolbar();
@@ -953,9 +993,9 @@ export const editorPage: Page = {
       clear(filesEl);
       const paths = [...workspace.files.keys()].sort((a, b) => (a === workspace.main ? -1 : b === workspace.main ? 1 : a.localeCompare(b)));
       for (const p of paths) {
-        const isText = /\.(xml|mjcf|urdf|txt)$/i.test(p);
+        const isText = /\.(xml|mjcf|urdf|txt|js)$/i.test(p);
         const row = h('div', { class: 'file-row' + (p === current ? ' sel' : ''), tip: p },
-          h('span', { class: 'fi' }, p === workspace.main ? '⭐' : isText ? '📄' : /\.(png|jpg)$/i.test(p) ? '🖼' : '🧊'),
+          h('span', { class: 'fi' }, p === workspace.main ? '⭐' : /\.js$/i.test(p) ? '📜' : isText ? '📄' : /\.(png|jpg)$/i.test(p) ? '🖼' : '🧊'),
           h('span', { class: 'fn' }, p),
           h('span', { class: 'fs' }, formatBytes(workspace.files.get(p)!.length)));
         row.onclick = () => {
@@ -988,6 +1028,41 @@ export const editorPage: Page = {
       workspace.emit('files');
       renderFiles();
       toast(`${f.size}개 파일을 추가했습니다. MJCF에서 경로로 참조하세요.`, 'ok');
+    }
+    async function newScript() {
+      const n = await prompt('새 스크립트', '이름 (scripts/ 폴더에 .js 로 저장)', 'my_motion');
+      if (!n) return;
+      const path = 'scripts/' + n.replace(/\.js$/i, '').replace(/[\\/:*?"<>|]+/g, '_') + '.js';
+      if (workspace.files.has(path) && !(await confirmDlg('새 스크립트', `${path} 가 이미 있습니다. 덮어쓸까요?`, '덮어쓰기', true))) return;
+      const m = view.model, nm = m ? new Names(m) : null;
+      const acts = m && nm ? Array.from({ length: m.nu }, (_, i) => nm.actuator(i)) : [];
+      workspace.writeFile(path, NEW_SCRIPT(acts).replace('// @name 내 동작', '// @name ' + n), true);
+      workspace.emit('script');
+      openFile(path);
+      toast('스크립트를 만들었습니다. 고친 뒤 ▶ 플레이그라운드에서 실행을 누르세요', 'ok', 3000);
+    }
+    function runScriptInPlayground() {
+      apply(false);
+      const err = checkSyntax(ed.value);
+      if (err) { toast('스크립트 오류를 먼저 고치세요: ' + err.msg, 'error', 3000); return; }
+      sessionStorage.setItem('pgRunScript', current);
+      go('playground');
+    }
+    function newProject() {
+      let m: { close: () => void } = { close: () => {} };
+      const pick = async (st: typeof STARTERS[number]) => {
+        const hasWork = workspace.hasModel && workspace.files.size > 0;
+        if (hasWork && !(await confirmDlg('새로 만들기', `현재 프로젝트 "${workspace.name}"을(를) 닫고 "${st.name}" 템플릿으로 새로 시작합니다. 지금 프로젝트를 남기려면 먼저 상단의 ⭐ 저장으로 내 컬렉션에 보관하세요. 계속할까요?`, '새로 만들기'))) return;
+        m.close();
+        const files = new Map<string, Uint8Array>([['model.xml', new TextEncoder().encode(st.xml)]]);
+        for (const [p, c] of Object.entries(st.scripts ?? {})) files.set(p, new TextEncoder().encode(c));
+        workspace.load({ name: st.id === 'empty' ? '새 프로젝트' : st.name, main: 'model.xml', files, source: 'new:' + st.id });
+        toast(`"${st.name}" 로 새 프로젝트를 만들었습니다${st.scripts ? ' — 파일 탭에 예제 스크립트가 있습니다' : ''}`, 'ok', 3000);
+      };
+      const grid = h('div', { class: 'starter-grid' }, ...STARTERS.map((st) => h('button', { class: 'starter-card', onclick: () => pick(st) },
+        h('span', { class: 'big' }, st.icon), h('b', null, st.name), h('small', null, st.desc),
+        st.scripts ? h('small', { class: 'tag' }, `📜 스크립트 ${Object.keys(st.scripts).length}개`) : null)));
+      m = modal({ title: '📄 새로 만들기', body: h('div', null, h('p', { class: 'muted small' }, '시작할 템플릿을 고르세요. 모델(MJCF)과 예제 스크립트가 함께 만들어집니다.'), grid) });
     }
     async function newFile() {
       const n = await prompt('새 XML 파일', '파일 경로', 'parts.xml');
@@ -1031,12 +1106,15 @@ export const editorPage: Page = {
       current = 'model.xml';
     }
     refreshToolbar();
+    syncFileMode();
     apply(false);
     if (!sel) select(null, 'refresh');
+    const want = sessionStorage.getItem('edOpen');          // 플레이그라운드의 ✎ (내 스크립트 편집)
+    if (want) { sessionStorage.removeItem('edOpen'); if (workspace.files.has(want)) { leftTabs.querySelectorAll<HTMLElement>('.tab')[1]?.click(); openFile(want); } }
 
     const off = workspace.on((reason) => {
       if (selfEmit || reason === 'rename') return;
-      if (reason === 'load') { current = workspace.main; ed.value = workspace.xml; undoStack.length = 0; redoStack.length = 0; apply(false); }
+      if (reason === 'load') { current = workspace.main; ed.value = workspace.xml; undoStack.length = 0; redoStack.length = 0; syncFileMode(); apply(false); }
       renderFiles();
     });
     return () => {
