@@ -174,3 +174,17 @@ export function escapeHtml(s: string) {
 
 /** Append children (null/false-safe). */
 export function add<T extends HTMLElement>(el: T, ...children: Child[]): T { append(el, children); return el; }
+
+/** 분할 막대 드래그: 포인터 이동량(dx, dy)을 넘겨 줌 */
+export function dragSplit(handle: HTMLElement, onMove: (dx: number, dy: number) => void, onEnd: () => void) {
+  handle.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    let x = e.clientX, y = e.clientY;
+    const mv = (ev: PointerEvent) => { onMove(ev.clientX - x, ev.clientY - y); x = ev.clientX; y = ev.clientY; };
+    const up = () => { handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); onEnd(); };
+    handle.addEventListener('pointermove', mv);
+    handle.addEventListener('pointerup', up);
+  };
+}

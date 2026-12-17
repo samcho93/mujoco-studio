@@ -1,5 +1,5 @@
 import type { Page } from '../main';
-import { h, clear, panel, fmt, helpBtn, toast, checkbox, num, select, prompt as promptDlg } from '../ui/dom';
+import { h, clear, panel, fmt, helpBtn, toast, checkbox, num, select, prompt as promptDlg, dragSplit } from '../ui/dom';
 import { SimView } from '../ui/simview';
 import { workspace } from '../core/workspace';
 import { compileWorkspace, errorBanner } from './common';
@@ -120,7 +120,13 @@ export const playgroundPage: Page = {
     const tabsHead = h('div', { class: 'tabs' });
     const tabsBody = h('div', { class: 'tab-body' });
     const right = h('div', { class: 'side right wide' }, tabsHead, tabsBody);
-    el.append(h('div', { class: 'two-col' }, h('div', { class: 'center-col' }, msg, transport, center), right));
+    const split = h('div', { class: 'split-v', tip: '드래그해서 오른쪽 패널 너비 조절 · 더블클릭하면 기본 너비' });
+    el.append(h('div', { class: 'two-col' }, h('div', { class: 'center-col' }, msg, transport, center), split, right));
+    let sideW = parseFloat(localStorage.getItem('pgSideW') || '') || 0;
+    const applySideW = () => { if (sideW) { sideW = Math.max(260, Math.min(window.innerWidth * 0.7, sideW)); right.style.width = `${sideW}px`; } else right.style.width = ''; };
+    applySideW();
+    dragSplit(split, (dx) => { sideW = (sideW || right.getBoundingClientRect().width) - dx; applySideW(); }, () => localStorage.setItem('pgSideW', String(Math.round(sideW))));
+    split.ondblclick = () => { sideW = 0; applySideW(); localStorage.removeItem('pgSideW'); };
     const view = new SimView(center, { physics: true, perturb: true, helpId: 'view-controls' });
     setThumbProvider(() => thumb(view));
     view.onUnstable = (m) => { toast(m, 'error', 6000); syncTransport(); };
@@ -399,6 +405,15 @@ export const playgroundPage: Page = {
     const buildScript = () => {
       const host = h('div', { class: 'script-ed' });
       const ed = new CodeEditor(host, localStorage.getItem('pgScript') || SCRIPT_TEMPLATES.sine.code, 'js');
+      let edH = parseFloat(localStorage.getItem('pgScriptH') || '') || 300;
+      const applyEdH = () => { edH = Math.max(140, Math.min(window.innerHeight * 0.9, edH)); host.style.height = `${edH}px`; };
+      applyEdH();
+      const grip = h('div', { class: 'split-h', tip: '드래그해서 스크립트 에디터 높이 조절 · 더블클릭하면 패널 높이에 맞춤' });
+      dragSplit(grip, (_dx, dy) => { edH += dy; applyEdH(); }, () => localStorage.setItem('pgScriptH', String(Math.round(edH))));
+      grip.ondblclick = () => {   // 패널 아래 끝까지 채우기
+        const avail = right.getBoundingClientRect().bottom - host.getBoundingClientRect().top - 60;
+        edH = Math.abs(edH - avail) < 8 ? 300 : avail; applyEdH(); localStorage.setItem('pgScriptH', String(Math.round(edH)));
+      };
       scriptErr = h('div', { class: 'script-err' });
       const status = h('span', { class: 'badge' }, '꺼짐');
       const run = () => {
@@ -431,7 +446,7 @@ export const playgroundPage: Page = {
         h('p', { class: 'small muted' }, h('code', null, 'function control(model, data, t)'), ' 가 매 물리 스텝마다 호출됩니다. data.ctrl[i] 에 쓰거나 ', h('code', null, "sim.set('이름', 값)"), ' 처럼 이름으로 제어하세요. Ctrl+S = 적용'),
         h('div', { class: 'row gap wrap' }, h('button', { class: 'btn primary small', onclick: run }, '▶ 적용'), h('button', { class: 'btn small', onclick: stop }, '■ 중지'), tpl,
           h('button', { class: 'btn small', tip: '워크스페이스의 scripts/ 폴더에 저장합니다. 제어 탭의 "내 스크립트" 버튼으로 실행하고, MJCF 에디터에서 편집할 수 있습니다', onclick: saveMine }, '💾 내 스크립트로 저장'), status),
-        host, scriptErr));
+        host, grip, scriptErr));
     };
     let stopScriptUI: (msg: string) => void = () => stopScript();
 

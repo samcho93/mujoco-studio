@@ -30,6 +30,14 @@ export class CodeEditor {
     parent.appendChild(this.el);
     this.ta.addEventListener('input', () => { this.render(); this.onChange?.(this.ta.value); });
     this.ta.addEventListener('scroll', () => this.sync());
+    // 줄 번호 칸 위에서도 마우스 휠로 스크롤 (gutter 는 스크롤 영역이 아니라 휠이 바깥 패널로 새어 나감)
+    this.gutter.addEventListener('wheel', (e) => {
+      const ta = this.ta, max = ta.scrollHeight - ta.clientHeight;
+      if ((e.deltaY < 0 && ta.scrollTop <= 0) || (e.deltaY > 0 && ta.scrollTop >= max)) return;
+      e.preventDefault();
+      ta.scrollTop += e.deltaMode === 1 ? e.deltaY * 19 : e.deltaY;
+      ta.scrollLeft += e.deltaMode === 1 ? e.deltaX * 19 : e.deltaX;
+    }, { passive: false });
     this.ta.addEventListener('keydown', (e) => this.key(e));
     this.ta.addEventListener('keyup', () => this.onCursor?.());
     this.ta.addEventListener('click', () => this.onCursor?.());

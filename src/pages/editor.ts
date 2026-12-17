@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import type { Page } from '../main';
 import '../editor.css';
-import { h, clear, add, helpBtn, toast, prompt, confirmDlg, checkbox, modal } from '../ui/dom';
+import { h, clear, add, helpBtn, toast, prompt, confirmDlg, checkbox, modal, dragSplit } from '../ui/dom';
 import { SimView } from '../ui/simview';
 import { CodeEditor, formatXML } from '../ui/codeEditor';
 import { workspace } from '../core/workspace';
@@ -1139,15 +1139,4 @@ function tabs(labels: string[], onPick: (i: number) => void) {
   const btns: HTMLElement[] = labels.map((l, i) => h('button', { class: 'tab' + (i === 0 ? ' active' : ''), onclick: () => { btns.forEach((b, j) => b.classList.toggle('active', j === i)); onPick(i); } }, l));
   add(bar, ...btns);
   return bar;
-}
-function dragSplit(handle: HTMLElement, onMove: (dx: number, dy: number) => void, onEnd: () => void) {
-  handle.onpointerdown = (e) => {
-    e.preventDefault();
-    handle.setPointerCapture(e.pointerId);
-    let x = e.clientX, y = e.clientY;
-    const mv = (ev: PointerEvent) => { onMove(ev.clientX - x, ev.clientY - y); x = ev.clientX; y = ev.clientY; };
-    const up = () => { handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); onEnd(); };
-    handle.addEventListener('pointermove', mv);
-    handle.addEventListener('pointerup', up);
-  };
 }
