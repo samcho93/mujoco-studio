@@ -1022,12 +1022,13 @@ export const editorPage: Page = {
     async function addFiles() {
       const f = await pickFiles({ multiple: true });
       if (!f.size) return;
-      const dir = await prompt('파일 추가', '저장할 폴더 (비우면 최상위, 예: meshes)', /\.(stl|obj|msh)$/i.test([...f.keys()][0]) ? 'meshes' : '');
+      const dir = await prompt('파일 추가', '저장할 폴더 (비우면 최상위, 예: meshes)', /\.(stl|obj|msh)$/i.test([...f.keys()][0]) ? 'meshes' : /\.js$/i.test([...f.keys()][0]) ? 'scripts' : '');
       if (dir === null) return;
       for (const [p, d] of f) workspace.writeFile((dir ? dir.replace(/\/?$/, '/') : '') + p, d, true);
-      workspace.emit('files');
+      const js = [...f.keys()].every((p) => /\.js$/i.test(p));
+      workspace.emit(js ? 'script' : 'files');
       renderFiles();
-      toast(`${f.size}개 파일을 추가했습니다. MJCF에서 경로로 참조하세요.`, 'ok');
+      toast(js ? `스크립트 ${f.size}개를 추가했습니다. 플레이그라운드 제어 탭의 📜 내 스크립트에서 실행합니다.` : `${f.size}개 파일을 추가했습니다. MJCF에서 경로로 참조하세요.`, 'ok');
     }
     async function newScript() {
       const n = await prompt('새 스크립트', '이름 (scripts/ 폴더에 .js 로 저장)', 'my_motion');
