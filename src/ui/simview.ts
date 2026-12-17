@@ -41,6 +41,11 @@ export class SimView {
   private simDebt = 0;
   private perturbState: { body: number; local: THREE.Vector3; target: THREE.Vector3; plane: THREE.Plane; prev: THREE.Vector3 | null; mass?: number } | null = null;
   private firstFit = true;
+  /** 카메라 따라가기: 선택한 바디(없으면 첫 free joint 바디)의 최상위 바디를 따라 카메라를 평행이동 */
+  follow = localStorage.getItem('simFollow') === '1';
+  private selBody = -1;
+  private followPrev: THREE.Vector3 | null = null;
+  private followBtn: HTMLElement | null = null;
 
   constructor(parent: HTMLElement, private cfg: SimViewOptions = {}) {
     const canvasHost = h('div', { class: 'sim-canvas' });
@@ -73,6 +78,8 @@ export class SimView {
     this.vp.setBounds(b);
     if (!keepCamera || this.firstFit) { this.vp.fit(b); this.firstFit = false; }
     this.simDebt = 0;
+    this.selBody = -1;
+    this.followPrev = null;
   }
 
   private disposeModel() {
@@ -147,6 +154,7 @@ export class SimView {
       // nothing
     }
     this.scene!.update(this.data);
+    this.followCamera();
     if (this.perturbState) {
       const p = this.grabWorld();
       this.scene!.showPerturb(p, this.perturbState.target);
@@ -155,6 +163,50 @@ export class SimView {
     this.updateStatus();
   }
   onUnstable?: (msg: string) => void;
+
+  // ---------------- follow camera ----------------
+  /** 따라갈 바디: 선택한 바디의 최상위 바디, 선택이 없으면 free joint가 달린 첫 최상위 바디 */
+  private followTarget(): number {
+    const m = this.model;
+    if (!m) return -1;
+    if (this.selBody > 0) return m.body_rootid[this.selBody];
+    for (let b = 1; b < m.nbody; b++) {
+      if (m.body_rootid[b] === b && m.body_jntnum[b] > 0 && m.jnt_type[m.body_jntadr[b]] === 0) return b;
+    }
+    return -1;
+  }
+  private followCamera() {
+    const d = this.data;
+    const b = this.follow ? this.followTarget() : -1;
+    if (!d || b < 0) { this.followPrev = null; return; }
+    // 서브트리 무게중심을 따라감 (다리가 움직여도 흔들림이 적음)
+    const c = d.subtree_com as Float64Array;
+    const p = new THREE.Vector3(c[b * 3], c[b * 3 + 1], c[b * 3 + 2]);
+    if (this.followPrev && !this.perturbState) {
+      const delta = p.clone().sub(this.followPrev);
+      if (delta.lengthSq() > 0 && delta.length() < 5) {
+        this.vp.camera.position.add(delta);
+        this.vp.controls.target.add(delta);
+      }
+    }
+    this.followPrev = p;
+  }
+  setFollow(on: boolean) {
+    this.follow = on;
+    localStorage.setItem('simFollow', on ? '1' : '0');
+    this.followBtn?.classList.toggle('on', on);
+    this.followPrev = null;
+    if (on && this.data) {   // 켜는 순간 대상이 화면 가운데 오도록 회전 중심을 옮김
+      const b = this.followTarget();
+      if (b >= 0) {
+        const c = this.data.subtree_com as Float64Array;
+        const p = new THREE.Vector3(c[b * 3], c[b * 3 + 1], c[b * 3 + 2]);
+        const delta = p.sub(this.vp.controls.target);
+        this.vp.camera.position.add(delta);
+        this.vp.controls.target.add(delta);
+      }
+    }
+  }
   private checkUnstable(): string | null {
     const q: Float64Array = this.data!.qpos;
     for (let i = 0; i < q.length; i++) if (!isFinite(q[i])) return '시뮬레이션이 불안정해져(NaN) 일시정지했습니다. timestep을 줄이거나 리셋하세요.';
@@ -233,6 +285,7 @@ export class SimView {
           this.perturbState = { body: b, local, target: hit.point.clone(), plane: new THREE.Plane().setFromNormalAndCoplanarPoint(n, hit.point), prev: null, mass };
           this.vp.controls.enabled = false;
           this.scene.select(b);
+          this.selBody = b;
           this.onSelect?.(b);
           dom.setPointerCapture(e.pointerId);
           e.preventDefault();
@@ -260,6 +313,8 @@ export class SimView {
         if (this.onPick) { this.onPick(hit, e); downPos = null; return; }
         const b = hit && !hit.isPlane ? hit.bodyId : -1;
         this.scene.select(b);
+        this.selBody = b;
+        this.followPrev = null;
         this.onSelect?.(b);
       }
       downPos = null;
@@ -290,7 +345,7 @@ export class SimView {
       }));
     const views = h('select', { class: 'tb-select', tip: '카메라 시점 프리셋' },
       h('option', { value: '' }, '시점'), h('option', { value: 'iso' }, '등각'), h('option', { value: 'front' }, '정면'), h('option', { value: 'side' }, '측면'), h('option', { value: 'top' }, '위')) as HTMLSelectElement;
-    views.onchange = () => { if (views.value) this.vp.setView(views.value as any); views.value = ''; };
+    views.onchange = () => { if (views.value) { this.vp.setView(views.value as any); if (this.follow) this.setFollow(true); } views.value = ''; };
     return h('div', { class: 'sim-toolbar' + (this.cfg.compactToolbar ? ' compact' : '') },
       toggle('shadows', '☀', '그림자 표시'),
       toggle('wireframe', '▦', '와이어프레임 모드'),
@@ -304,6 +359,7 @@ export class SimView {
       views,
       h('button', { class: 'tb-btn', tip: '카메라를 모델에 맞춤 (F)', onclick: () => this.fit() }, '⤢'),
       h('button', { class: 'tb-btn', tip: '스크린샷 저장 (PNG)', onclick: () => this.vp.screenshot() }, '📷'),
+      ...(this.cfg.physics ? [this.followBtn = h('button', { class: 'tb-btn' + (this.follow ? ' on' : ''), tip: '카메라 따라가기 — 선택한 바디(선택이 없으면 몸통)를 카메라가 따라갑니다. 보는 각도와 거리는 그대로 (T)', onclick: () => this.setFollow(!this.follow) }, '🎯')] : []),
       helpBtn(this.cfg.helpId ?? 'view-controls'),
     );
   }
@@ -312,6 +368,7 @@ export class SimView {
     if (!this.scene) return;
     const b = this.scene.computeBounds();
     this.vp.fit(b);
+    if (this.follow) this.setFollow(true);   // 따라가기 중이면 맞춘 뒤 다시 대상 가운데로
   }
 
   dispose() {

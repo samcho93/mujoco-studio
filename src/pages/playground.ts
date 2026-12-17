@@ -944,6 +944,7 @@ export const playgroundPage: Page = {
       else if (e.key === 'ArrowRight') { e.preventDefault(); view.running = false; syncTransport(); view.stepOnce(); }
       else if (e.key === 'Backspace') { e.preventDefault(); doReset(); }
       else if (e.key === 'f' || e.key === 'F') view.fit();
+      else if (e.key === 't' || e.key === 'T') view.setFollow(!view.follow);
     };
     window.addEventListener('keydown', key);
     return () => { off(); view.dispose(); window.removeEventListener('keydown', key); setThumbProvider(null); };
