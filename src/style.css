@@ -387,3 +387,10 @@ table.kv.ref td { white-space: normal; padding-bottom: 6px; }
 .split-v:hover, .split-h:hover { background: var(--accent); }
 .script-src-row { margin: 6px 0 4px; }
 .script-src { color: var(--fg); font-weight: 600; }
+/* 코드 에디터 스크롤바: 어두운 배경에서도 잘 보이게 (좌우 스크롤바 포함) */
+.ce-ta { scrollbar-color: #56657d #0b0f14; }
+.ce-ta::-webkit-scrollbar { width: 12px; height: 12px; }
+.ce-ta::-webkit-scrollbar-thumb { background: #56657d; border: 3px solid #0d1117; border-radius: 7px; }
+.ce-ta::-webkit-scrollbar-thumb:hover { background: #7d8ba3; }
+.ce-ta::-webkit-scrollbar-track { background: #0b0f14; }
+.ce-ta::-webkit-scrollbar-corner { background: #0b0f14; }

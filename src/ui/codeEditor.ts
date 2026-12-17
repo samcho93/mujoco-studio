@@ -30,14 +30,20 @@ export class CodeEditor {
     parent.appendChild(this.el);
     this.ta.addEventListener('input', () => { this.render(); this.onChange?.(this.ta.value); });
     this.ta.addEventListener('scroll', () => this.sync());
-    // 줄 번호 칸 위에서도 마우스 휠로 스크롤 (gutter 는 스크롤 영역이 아니라 휠이 바깥 패널로 새어 나감)
-    this.gutter.addEventListener('wheel', (e) => {
-      const ta = this.ta, max = ta.scrollHeight - ta.clientHeight;
-      if ((e.deltaY < 0 && ta.scrollTop <= 0) || (e.deltaY > 0 && ta.scrollTop >= max)) return;
+    // 마우스 휠: Shift+휠 = 좌우 스크롤, 줄 번호 칸 위에서도 스크롤 (gutter 는 스크롤 영역이 아니라 휠이 바깥 패널로 새어 나감)
+    const onWheel = (e: WheelEvent) => {
+      const ta = this.ta, k = e.deltaMode === 1 ? 19 : e.deltaMode === 2 ? ta.clientHeight : 1;
+      let dx = e.deltaX * k, dy = e.deltaY * k;
+      if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+      const maxY = ta.scrollHeight - ta.clientHeight, maxX = ta.scrollWidth - ta.clientWidth;
+      const canY = (dy < 0 && ta.scrollTop > 0) || (dy > 0 && ta.scrollTop < maxY);
+      const canX = (dx < 0 && ta.scrollLeft > 0) || (dx > 0 && ta.scrollLeft < maxX);
+      if (!canY && !canX) return;                       // 끝까지 갔으면 바깥 패널이 스크롤되게 둠
       e.preventDefault();
-      ta.scrollTop += e.deltaMode === 1 ? e.deltaY * 19 : e.deltaY;
-      ta.scrollLeft += e.deltaMode === 1 ? e.deltaX * 19 : e.deltaX;
-    }, { passive: false });
+      ta.scrollTop += dy; ta.scrollLeft += dx;
+    };
+    this.gutter.addEventListener('wheel', onWheel, { passive: false });
+    this.ta.addEventListener('wheel', onWheel, { passive: false });
     this.ta.addEventListener('keydown', (e) => this.key(e));
     this.ta.addEventListener('keyup', () => this.onCursor?.());
     this.ta.addEventListener('click', () => this.onCursor?.());
