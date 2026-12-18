@@ -2061,8 +2061,8 @@ const robotTortoise = `<mujoco model="robot_tortoise">
 </mujoco>
 `;
 
-// 육지거북 로봇: 해부학 관절 + 대각 연동(앞다리 sh_pro 하나가 견대 yaw·대각 뒷다리 hip_pro를 equality로 구동) 모델 (사용자 제공 MJCF)
-const landTortoise = `<mujoco model="land_tortoise_diagonal_linked">
+// 육지거북 로봇: 해부학 관절, 네 다리 독립 구동(서보 23개) — 한 다리씩 드는 측면순서 걸음 (예전 "대각 연동" 버전은 equality 로 대각선 다리를 묶었음)
+const landTortoise = `<mujoco model="land_tortoise">
   <!--
   육지거북 로봇 MJCF  (좌표: +x 전방, +y 좌측, +z 상방 / 길이 m / 각도 deg)
   링크 구조:
@@ -2196,31 +2196,28 @@ const landTortoise = `<mujoco model="land_tortoise_diagonal_linked">
       </body>
     </body>
   </worldbody>
-  <!-- 대각선 연결 구조 (diagonal couplet): 구동 변수 = 앞다리 sh_pro 1개.
-       ① 같은 쪽 견대 yaw 가 sh_pro 에 기어 연동(girdle_yaw = c0 + c1*sh_pro)
-       ② 대각선 반대편 뒷다리 hip_pro 가 연동(FL<->HR, FR<->HL: hip_pro = b + a*sh_pro)
-       두 대각쌍은 180° 위상차로 구동. 연동 시 sh_pro 유효 구동 범위 = 11.5~39° -->
-  <equality>
-    <joint name="link_girdle_fl" joint1="fl_girdle_yaw" joint2="fl_sh_pro" polycoef="-0.63355 1.42000 0 0 0"/>
-    <joint name="link_girdle_fr" joint1="fr_girdle_yaw" joint2="fr_sh_pro" polycoef="-0.63355 1.42000 0 0 0"/>
-    <joint name="diag_FL_HR" joint1="hr_hip_pro" joint2="fl_sh_pro" polycoef="-0.97389 1.70000 0 0 0"/>
-    <joint name="diag_FR_HL" joint1="hl_hip_pro" joint2="fr_sh_pro" polycoef="-0.97389 1.70000 0 0 0"/>
-  </equality>
+  <!-- 네 다리 독립 구동: 예전 "대각 연동" 버전은 앞다리 sh_pro 하나가 같은 쪽 견대 yaw 와 대각선 반대편 뒷다리 hip_pro 를
+       equality 로 함께 움직였습니다(FL↔HR, FR↔HL). 지금은 연동을 풀고 견대 yaw·고관절 hip_pro 에도 서보를 달아
+       한 번에 한 다리씩 드는 측면순서(lateral sequence) 걸음을 할 수 있습니다. -->
   <actuator>
-    <position name="a_fl_sh_pro" joint="fl_sh_pro" ctrlrange="0.20071 0.68068"/>
+    <position name="a_fl_girdle_yaw" joint="fl_girdle_yaw" ctrlrange="-0.34907 0.34907"/>
+    <position name="a_fl_sh_pro" joint="fl_sh_pro" ctrlrange="-0.61087 0.69813"/>
     <position name="a_fl_sh_elev" joint="fl_sh_elev" ctrlrange="-0.61087 0.26180"/>
     <position name="a_fl_sh_rot" joint="fl_sh_rot" ctrlrange="-0.26180 0.69813"/>
     <position name="a_fl_elbow" joint="fl_elbow" ctrlrange="0.43633 2.61799"/>
     <position name="a_fl_fore_rot" joint="fl_fore_rot" ctrlrange="-0.52360 0.43633"/>
-    <position name="a_fr_sh_pro" joint="fr_sh_pro" ctrlrange="0.20071 0.68068"/>
+    <position name="a_fr_girdle_yaw" joint="fr_girdle_yaw" ctrlrange="-0.34907 0.34907"/>
+    <position name="a_fr_sh_pro" joint="fr_sh_pro" ctrlrange="-0.61087 0.69813"/>
     <position name="a_fr_sh_elev" joint="fr_sh_elev" ctrlrange="-0.61087 0.26180"/>
     <position name="a_fr_sh_rot" joint="fr_sh_rot" ctrlrange="-0.26180 0.69813"/>
     <position name="a_fr_elbow" joint="fr_elbow" ctrlrange="0.43633 2.61799"/>
     <position name="a_fr_fore_rot" joint="fr_fore_rot" ctrlrange="-0.52360 0.43633"/>
     <position name="a_pelvis_yaw" joint="pelvis_yaw" ctrlrange="-0.15708 0.15708"/>
+    <position name="a_hl_hip_pro" joint="hl_hip_pro" ctrlrange="-0.87266 0.61087"/>
     <position name="a_hl_hip_elev" joint="hl_hip_elev" ctrlrange="-0.52360 0.34907"/>
     <position name="a_hl_hip_rot" joint="hl_hip_rot" ctrlrange="-0.52360 0.52360"/>
     <position name="a_hl_knee" joint="hl_knee" ctrlrange="0.52360 2.61799"/>
+    <position name="a_hr_hip_pro" joint="hr_hip_pro" ctrlrange="-0.87266 0.61087"/>
     <position name="a_hr_hip_elev" joint="hr_hip_elev" ctrlrange="-0.52360 0.34907"/>
     <position name="a_hr_hip_rot" joint="hr_hip_rot" ctrlrange="-0.52360 0.52360"/>
     <position name="a_hr_knee" joint="hr_knee" ctrlrange="0.52360 2.61799"/>
@@ -2245,7 +2242,7 @@ const landTortoise = `<mujoco model="land_tortoise_diagonal_linked">
     <framepos name="pos_hr_foot" objtype="site" objname="hr_foot" reftype="body" refname="carapace"/>
   </sensor>
   <keyframe>
-    <key name="stand" qpos="0 0 0.11 1 0 0 0 0 0 0.0379405 0 0.472884 -0.142658 0.123734 1.6008 -0.0742407 0 0.0379405 0 0.472884 -0.142658 0.123734 1.6008 -0.0742407 0 0 -0.169991 -0.023562 0.0610977 1.62467 0 -0.169991 -0.023562 0.0610977 1.62467 0"/>
+    <key name="stand" qpos="0 0 0.11 1 0 0 0 0 0 0.0379405 0 0.472884 -0.142658 0.123734 1.6008 -0.0742407 0 0.0379405 0 0.472884 -0.142658 0.123734 1.6008 -0.0742407 0 0 -0.169991 -0.023562 0.0610977 1.62467 0 -0.169991 -0.023562 0.0610977 1.62467 0" ctrl="0.0379 0.4729 -0.1427 0.1237 1.6008 -0.0742 0.0379 0.4729 -0.1427 0.1237 1.6008 -0.0742 0 -0.17 -0.0236 0.0611 1.6247 -0.17 -0.0236 0.0611 1.6247 0 0"/>
   </keyframe>
 </mujoco>
 `;
@@ -2395,10 +2392,10 @@ export const BUILTIN_ASSETS: BuiltinAsset[] = [
     xml: robotTortoise,
   },
   {
-    id: 'land-tortoise', name: '육지거북 로봇 (대각 연동)', nameEn: 'Land Tortoise (diagonal-linked)', category: 'robot',
-    description: '육지거북(Testudo) 문헌의 관절 구조를 따른 4 kg 4족 보행 모델입니다. 앞다리 어깨 protraction(sh_pro) 하나가 같은 쪽 견대 yaw와 대각선 반대편 뒷다리 고관절을 equality(기어 연동)로 함께 움직여, 대각선 두 다리(앞왼+뒤오른, 앞오른+뒤왼)가 한 쌍으로 걷습니다. 어깨·고관절 거상과 회전, 팔꿈치·무릎, 골반 yaw, 목 yaw/pitch를 19개 위치 서보로 움직이고, 손목·발목은 스프링 수동 관절이며 머리 카메라가 있습니다. 플레이그라운드 → 스크립트 → "육지거북: 대각 보행 (키보드·데모)" 템플릿으로 걸어 보세요. W/S/A/D로 조종하고 E로 풀 뜯기, Q로 고개를 듭니다.',
-    tags: ['거북이', 'tortoise', '4족', '보행', '대각 보행', 'equality 연동', '머리 카메라'],
-    features: ['free joint', 'equality joint coupling (diagonal couplet, polycoef)', 'multi-hinge shoulder/hip (3-DOF)', 'passive spring joints (wrist/ankle)', 'position actuator (per-actuator gain override)', 'touch/gyro/accelerometer/framequat/framepos sensor', 'body camera', 'keyframe'],
+    id: 'land-tortoise', name: '육지거북 로봇', nameEn: 'Land Tortoise', category: 'robot',
+    description: '육지거북(Testudo) 문헌의 관절 구조를 따른 4 kg 4족 보행 모델입니다. 네 다리를 따로 움직일 수 있어 실제 거북이처럼 한 번에 한 다리만 드는 측면순서 걸음(왼뒤 → 왼앞 → 오른뒤 → 오른앞)으로 걷고, 다리를 들기 전에 몸을 나머지 세 다리 쪽으로 옮겨 뒤뚱거리지 않습니다. 견대 yaw, 어깨·고관절 3축, 팔꿈치·무릎, 골반 yaw, 목 yaw/pitch를 23개 위치 서보로 움직이고, 손목·발목은 스프링 수동 관절이며 머리 카메라가 있습니다. 플레이그라운드 제어 탭의 🎬 동작으로 걸어 보세요. 키보드 조종은 W/S/A/D, E 풀 뜯기, Q 고개 들기입니다.',
+    tags: ['거북이', 'tortoise', '4족', '보행', '측면순서 걸음', '무게 옮기기', '역기구학', '머리 카메라'],
+    features: ['free joint', 'multi-hinge shoulder/hip (3-DOF)', 'shoulder girdle joint', 'passive spring joints (wrist/ankle)', 'position actuator (per-actuator gain override)', 'touch/gyro/accelerometer/framequat/framepos sensor', 'body camera', 'keyframe (qpos + ctrl)'],
     xml: landTortoise,
   },
   {

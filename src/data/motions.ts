@@ -406,58 +406,59 @@ function control(model, data, t) {
 }`,
   },
   land_tortoise: {
-    label: '육지거북: 대각 보행 (키보드·데모)',
-    code: `// 에셋 라이브러리의 "육지거북 로봇 (대각 연동)"용 보행 컨트롤러 (액추에이터 19개)
-// 이 모델은 앞다리 sh_pro 하나가 같은 쪽 견대 yaw와 대각선 반대편 뒷다리 hip_pro를 equality로 함께 움직입니다
-// (FL↔HR, FR↔HL). 그래서 대각선 두 다리를 한 쌍으로 함께 들고 내리는 대각 보행을 하고, 두 쌍은 반 주기 어긋납니다.
-//   · 두 다리로 설 때는 무게중심이 남은 두 발을 잇는 대각선 위에 있어야 넘어지지 않습니다.
-//     그래서 앞왼+뒤오른을 드는 동안 몸을 오른쪽으로, 앞오른+뒤왼을 드는 동안 왼쪽으로 옮깁니다
-//     (팔꿈치·무릎을 좌우 반대로 굽혔다 폄). 이게 없으면 들린 앞발 쪽으로 몸이 기울어 발이 끌립니다.
-//   · 좌우 보폭을 따로 줄 수 없으므로(쌍마다 변수 하나) 회전은 디딤 동안 앞발과 뒷발을 좌우 반대로 밀어서 합니다.
-//   · 직진할 때는 출발할 때의 방향을 기억해 몸통 방향(yaw)이 틀어지면 회전 동작으로 바로잡습니다.
+    label: '육지거북: 측면순서 걸음 (키보드·데모)',
+    code: `// 에셋 라이브러리의 "육지거북 로봇"(네 다리 독립 구동, 액추에이터 23개)용 보행 컨트롤러
+// 실제 거북이처럼 한 번에 한 다리만 드는 측면순서(lateral sequence) 걸음: 왼뒤 → 왼앞 → 오른뒤 → 오른앞
+//   · 발 위치(몸통 기준 x 앞, y 왼쪽, z 위)를 목표로 정하고, 선형 역기구학으로 관절값을 계산합니다.
+//     서 있는 자세에서 각 관절을 1 rad 돌렸을 때 발이 움직이는 거리(야코비안 J)를 미리 재어 두고,
+//     원하는 발 이동 dp 에 대해 dq = Jᵀ (J Jᵀ)⁻¹ dp 를 씁니다 (관절 4개로 3방향을 맞추는 최소 노름 해).
+//   · 다리를 들기 조금 전에 몸을 나머지 세 다리 쪽으로 옮깁니다(무게 옮기기). 디딘 발들을 반대로 밀어서 옮깁니다.
+//     무게중심이 세 발이 만드는 삼각형 안에 있어야 다리를 들어도 몸이 기울지 않습니다.
+//   · 보폭은 벡터로 줍니다: 전진은 모든 발을 뒤로, 회전은 발을 몸 중심 둘레 접선 방향으로 밀어서 돕니다.
+//   · 직진할 때는 출발할 때의 방향을 기억해 몸통 방향(yaw)이 틀어지면 회전을 섞어 바로잡습니다.
 //
 // 조종 (3D 뷰를 한 번 클릭한 뒤):  W / S 전진 / 후진,  A / D 왼쪽 / 오른쪽으로 돌기,  E 고개 숙여 풀 뜯기,  Q 고개 들기
 // 키를 한 번도 누르지 않으면 자동 데모(전진 → 왼쪽으로 돌기 → 전진 → 풀 뜯기 → 후진 → 오른쪽으로 돌기)를 반복합니다.
 
 // ---- 걸음 설정 ----
-const PERIOD = 1.2;   // 한 걸음 주기(s): 두 대각쌍이 한 번씩 드는 시간
-const SWING = 0.45;   // 주기 중 한 쌍이 공중에 있는 비율 (0.5 미만 → 쌍이 바뀔 때 잠깐 네 발 지탱)
-const G = {
-  proCenter: 0.44,  // 앞다리 sh_pro 중심 (연동 유효 범위 0.20..0.68 rad의 가운데)
-  pro: 0.22,        // sh_pro 보폭 진폭 → 견대 yaw ×1.42, 대각 뒷다리 hip_pro ×1.7 이 따라 움직임
-  frontLift: 0.30,  // 앞다리 어깨 거상(들기) — 낮게 들수록 덜 뒤뚱거림
-  hindLift: 0.30,   // 뒷다리 고관절 거상(들기)
-  flexFwd: 0.45,    // 전진할 때 들면서 팔꿈치·무릎을 굽힘 (발을 높이 들어 앞으로 끌어당김)
-  flexBack: 0.0,    // 후진할 때는 굽히지 않음
-  sway: 0.40,       // 몸 좌우 옮기기: 팔꿈치·무릎을 좌우 반대로 굽히는 진폭(rad) — 걸을 때
-  swayLead: 0.10,   // 몸 옮기기 타이밍 (주기 비율) — 전진
-  swayLeadBack: -0.25, // 후진할 때의 몸 옮기기 타이밍
-  swayTurn: 0.30,   // 제자리에서 돌 때의 몸 옮기기 진폭 (회전 밀기와 겹치므로 작게)
-  swayLeadTurn: -0.03, // 돌 때의 몸 옮기기 타이밍 (거의 들기와 동시에)
-  turnFront: -0.40, // 회전: 디딤 동안 앞발 좌우 밀기 (팔꿈치)
-  turnHind: 0.40,   // 회전: 디딤 동안 뒷발 좌우 밀기 (무릎), 앞발과 반대 방향
-  heading: 1.5,     // 직진 방향 유지 게인 (방향 오차 rad → 회전 명령)
-};
-const SMOOTH = 1.0;  // 속도·회전 명령이 바뀔 때 따라가는 시간 상수(s)
+const PERIOD = 1.8;    // 네 다리가 한 번씩 드는 시간(s)
+const SWING = 0.2;     // 한 다리가 공중에 있는 비율 (나머지 시간엔 네 다리 또는 세 다리로 지탱)
+const OFFSET = { hl: 0.0, fl: 0.75, hr: 0.5, fr: 0.25 };   // 드는 순서: 왼뒤(0) → 왼앞(.25) → 오른뒤(.5) → 오른앞(.75)
+const STRIDE = 0.06;   // 보폭(m): 디딘 발이 한 주기 동안 미는 거리
+const LIFT = 0.022;    // 발 드는 높이(m)
+const SHIFT = 0.025;   // 무게 옮기기 거리(m). 0 이면 다리를 들 때마다 몸이 그쪽으로 기울어 뒤뚱거립니다
+const LEAD = 0.08;     // 다리를 들기 얼마나 전부터 몸을 옮길지 (주기 비율)
+const TURN_R = 0.2;    // 회전 보폭 환산 반지름(m): 회전 명령 1 = 이 반지름에서 STRIDE 만큼 접선으로 밂
+const HEADING = 1.5;   // 직진 방향 유지 게인
+const SMOOTH = 0.8;    // 속도·회전 명령이 바뀔 때 따라가는 시간 상수(s)
 
-// ---- 액추에이터 번호 (모델의 <actuator> 순서) ----
-//  0 fl_sh_pro  1 fl_sh_elev  2 fl_sh_rot  3 fl_elbow  4 fl_fore_rot
-//  5 fr_sh_pro  6 fr_sh_elev  7 fr_sh_rot  8 fr_elbow  9 fr_fore_rot
-// 10 pelvis_yaw 11 hl_hip_elev 12 hl_hip_rot 13 hl_knee 14 hr_hip_elev 15 hr_hip_rot 16 hr_knee
-// 17 neck_yaw  18 neck_pitch (+ = 고개 듦)
-// 대각쌍: [앞다리 첫 번호, 앞다리 좌(+1)/우(-1), 뒷다리 첫 번호, 뒷다리 좌/우, 위상]
-const PAIRS = [[0, 1, 14, -1, 0.0],   // A = 앞왼 + 뒤오른
-               [5, -1, 11, 1, 0.5]];  // B = 앞오른 + 뒤왼
-// 서 있는 자세 = keyframe "stand"의 관절값
-const STAND = [0.4729, -0.1427, 0.1237, 1.6008, -0.0742,
-               0.4729, -0.1427, 0.1237, 1.6008, -0.0742,
-               0.0,
-               -0.0236, 0.0611, 1.6247,
-               -0.0236, 0.0611, 1.6247,
-               0.0, 0.0];
+// ---- 다리 모델: 서 있는 자세의 발 위치, 쓰는 관절, 서 있는 자세의 관절값, 야코비안(관절 1 rad 당 발 이동 m) ----
+const FRONT_J = { girdle_yaw: [0.104, 0.002, 0.015], sh_pro: [0.062, -0.024, 0], sh_elev: [0.044, 0.078, 0.066], elbow: [-0.038, -0.069, 0.014] };
+const HIND_J = { hip_pro: [0.053, 0.015, 0], hip_elev: [-0.016, 0.092, 0.055], hip_rot: [-0.091, -0.016, 0.006], knee: [0.016, -0.091, 0.008] };
+const STAND_Q = { girdle_yaw: 0.0379, sh_pro: 0.4729, sh_elev: -0.1427, sh_rot: 0.1237, elbow: 1.6008, fore_rot: -0.0742,
+                  hip_pro: -0.17, hip_elev: -0.0236, hip_rot: 0.0611, knee: 1.6247 };
+const FOOT = { fl: [0.100, 0.135], fr: [0.100, -0.135], hl: [-0.110, 0.105], hr: [-0.110, -0.105] };
+function legModel(leg) {             // 오른쪽 다리는 왼쪽의 거울: 야코비안의 y 성분 부호만 바뀜
+  const tbl = leg[0] === 'f' ? FRONT_J : HIND_J, s = leg[1] === 'l' ? 1 : -1;
+  const joints = Object.keys(tbl);
+  return { joints, J: joints.map((j) => [tbl[j][0], s * tbl[j][1], tbl[j][2]]) };
+}
+const LEGS = {}; for (const leg in FOOT) LEGS[leg] = legModel(leg);
 
-// ---- 키보드 ----
-// 키보드 상태는 실행기(sim.key)가 관리합니다 — 3D 뷰를 한 번 클릭한 뒤 누르세요
+// dq = Jᵀ (J Jᵀ)⁻¹ dp  (J: 관절별 열 벡터 목록)
+function ik(J, dp) {
+  const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const c of J) for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) A[r][k] += c[r] * c[k];
+  const [a, b, c] = A;
+  const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+  const inv = [[b[1] * c[2] - b[2] * c[1], a[2] * c[1] - a[1] * c[2], a[1] * b[2] - a[2] * b[1]],
+               [b[2] * c[0] - b[0] * c[2], a[0] * c[2] - a[2] * c[0], a[2] * b[0] - a[0] * b[2]],
+               [b[0] * c[1] - b[1] * c[0], a[1] * c[0] - a[0] * c[1], a[0] * b[1] - a[1] * b[0]]];
+  const y = inv.map((row) => (row[0] * dp[0] + row[1] * dp[1] + row[2] * dp[2]) / det);
+  return J.map((col) => col[0] * y[0] + col[1] * y[1] + col[2] * y[2]);
+}
+
+// ---- 키보드 (실행기 sim.key 가 관리 — 3D 뷰를 한 번 클릭한 뒤 누르세요) ----
 const keys = new Proxy({}, { get: (_, k) => (k === 'used' ? sim.keyUsed : sim.key(String(k))) });
 
 // ---- 자동 데모 순서표: [시간(s), 전진(-1..1), 회전(+ 왼쪽, -1..1), 목 동작, 이름] ----
@@ -472,11 +473,18 @@ const PLAN = [
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const yawOf = (q) => Math.atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] * q[5] + q[6] * q[6])); // qpos[3..6] 쿼터니언
-function phase(u) {                 // u(0..1) → [앞뒤 -1..1, 들기 0..1]
+const yawOf = (q) => Math.atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] * q[5] + q[6] * q[6]));
+function phase(u) {                 // u(0..1) → [앞뒤 -1..1(+ = 앞), 들기 0..1]
   u = ((u % 1) + 1) % 1;
-  if (u < SWING) { const s = u / SWING; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; } // 공중: 뒤→앞으로 들어 옮김
-  return [1 - 2 * (u - SWING) / (1 - SWING), 0];                                                 // 지면: 앞→뒤로 밀어 몸을 전진
+  if (u < SWING) { const s = u / SWING; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; }   // 공중: 뒤 → 앞
+  return [1 - 2 * (u - SWING) / (1 - SWING), 0];                                                   // 디딤: 앞 → 뒤로 밀기
+}
+function bump(u) {                  // 그 다리가 공중에 있는 구간(앞뒤로 LEAD 만큼 넓힘)에서 1
+  u = (((u + LEAD) % 1) + 1) % 1;
+  const w = SWING + 2 * LEAD;
+  if (u > w) return 0;
+  const k = Math.min(u / LEAD, (w - u) / LEAD, 1);
+  return k * k * (3 - 2 * k);
 }
 function planAt(t) {
   const total = PLAN.reduce((a, p) => a + p[0], 0);
@@ -485,20 +493,21 @@ function planAt(t) {
   return PLAN[0];
 }
 function neckTarget(mode, t, w) {   // [neck_yaw, neck_pitch]
-  if (mode === 'graze') return [0.15 * Math.sin(2 * Math.PI * t / 3), -0.52 + 0.12 * Math.max(0, Math.sin(2 * Math.PI * t / 1.2))]; // 고개 숙여 오물오물
-  if (mode === 'up') return [0.5 * Math.sin(2 * Math.PI * t / 5), 0.45];                                                            // 고개 들고 두리번
-  return [clamp(0.5 * w + 0.15 * Math.sin(2 * Math.PI * t / 7), -0.6, 0.6), 0.05 * Math.sin(4 * Math.PI * t / PERIOD)];            // 도는 쪽을 보고 끄덕
+  if (mode === 'graze') return [0.15 * Math.sin(2 * Math.PI * t / 3), -0.52 + 0.12 * Math.max(0, Math.sin(2 * Math.PI * t / 1.2))];
+  if (mode === 'up') return [0.5 * Math.sin(2 * Math.PI * t / 5), 0.45];
+  return [clamp(0.5 * w + 0.15 * Math.sin(2 * Math.PI * t / 7), -0.6, 0.6), 0.04 * Math.sin(4 * Math.PI * t / PERIOD)];
 }
 
-let v = 0, w = 0, last = 0, shown = '', neck = [0, 0], hold = 0, cmdKey = '';
+let v = 0, w = 0, last = 0, shown = '', neck = [0, 0], hold = 0, cmdKey = '', gt = 0, kbOn = false;
 function control(model, data, t) {
-  if (model.nu !== 19) return;      // 이 육지거북(대각 연동, 액추에이터 19개) 모델이 아니면 아무것도 하지 않음
-  if (t < last) { v = 0; w = 0; shown = ''; neck = [0, 0]; cmdKey = ''; }   // 리셋됨
+  if (!sim.hasAct('a_fl_girdle_yaw') || !sim.hasAct('a_hr_hip_pro')) return;   // 네 다리 독립 육지거북 모델이 아니면 아무것도 안 함
+  if (t < last) { v = 0; w = 0; shown = ''; neck = [0, 0]; cmdKey = ''; gt = 0; }
   const dt = Math.max(0, t - last); last = t;
+  // 조종 키(W/A/S/D/E/Q)를 한 번이라도 누르면 그때부터 키보드 조종 (F·T 같은 화면 단축키는 무시)
+  if (['w', 'a', 's', 'd', 'e', 'q'].some((k) => keys[k])) kbOn = true;
 
-  // 목표 명령: 키보드 또는 자동 데모 (처음 1초는 서서 자세 잡기)
   let tv, tw, mode, name;
-  if (keys.used) {
+  if (kbOn) {
     tv = (keys.w ? 1 : 0) - (keys.s ? 1 : 0);
     tw = (keys.a ? 1 : 0) - (keys.d ? 1 : 0);
     mode = keys.e ? 'graze' : keys.q ? 'up' : 'walk';
@@ -511,42 +520,39 @@ function control(model, data, t) {
   const a = 1 - Math.exp(-dt / SMOOTH);
   v += (tv - v) * a; w += (tw - w) * a;
 
-  // 직진 방향 유지: 직진 명령이 시작될 때의 방향을 기억하고, 틀어지면 회전 동작으로 되돌림
+  // 직진 방향 유지
   const yaw = yawOf(data.qpos), key = name + tv + ',' + tw;
   if (key !== cmdKey || tw !== 0 || tv === 0) hold = yaw;
   cmdKey = key;
-  const fix = (tv !== 0 && tw === 0) ? clamp(G.heading * wrap(hold - yaw), -0.5, 0.5) : 0;
+  const fix = (tv !== 0 && tw === 0) ? clamp(HEADING * wrap(hold - yaw), -0.5, 0.5) : 0;
   const turn = clamp(w + fix, -1, 1);
 
-  const ramp = clamp((t - 0.3) / 1.5, 0, 1);            // 시작할 때 천천히
-  const amp = Math.max(Math.abs(v), Math.abs(turn));     // 걸음 크기 (0이면 그냥 서 있음)
-  const flex = (v < 0 ? G.flexBack : G.flexFwd) * amp;   // 들 때 팔꿈치·무릎 굽힘
-  const u0 = t / PERIOD;
-  // 몸 옮기기: 걷기(전진·후진)와 제자리 돌기에서 알맞은 진폭·타이밍이 달라 회전 비율 rt 로 섞음
-  const rt = Math.abs(turn) / (Math.abs(v) + Math.abs(turn) + 1e-6);
-  const lead = (v < 0 ? G.swayLeadBack : G.swayLead) * (1 - rt) + G.swayLeadTurn * rt;
-  const swayAmp = G.sway * (1 - rt) + G.swayTurn * rt;
-  const sway = Math.sin(2 * Math.PI * (u0 + SWING / 2 - 0.25 - lead)) * amp * swayAmp * ramp; // + = 몸을 오른쪽으로 (쌍 A를 드는 동안)
+  const ramp = clamp((t - 0.3) / 1.5, 0, 1);
+  const amp = Math.max(Math.abs(v), Math.abs(turn)) * ramp;   // 걸음 크기 (0 이면 서 있음 — 다리를 들지 않음)
+  if (amp > 0.02) gt += dt;                                   // 걸음 시계: 서 있는 동안은 멈춰서 다음에 이어서 걸음
+  const u0 = gt / PERIOD;
 
-  const c = STAND.slice();
-  for (const [fb, fs, hb, hs, ph] of PAIRS) {
-    const [fwd, lift0] = phase(u0 + ph);
-    const l = lift0 * amp;
-    c[fb] = G.proCenter + G.pro * fwd * v;                                     // 쌍의 앞뒤 (대각 뒷다리·견대는 연동)
-    c[fb + 1] += G.frontLift * l;                                              // 앞다리 들기
-    c[fb + 3] += flex * l + fs * G.turnFront * fwd * turn - fs * sway;         // 팔꿈치: 들기 + 회전 + 몸 옮기기
-    c[hb] += G.hindLift * l;                                                   // 뒷다리 들기
-    c[hb + 2] += flex * l + hs * G.turnHind * fwd * turn - hs * sway;          // 무릎: 들기 + 회전 + 몸 옮기기
+  // 무게 옮기기: 공중에 뜬(뜰) 다리 반대쪽으로 몸을 (sx, sy) 옮김
+  let sx = 0, sy = 0;
+  for (const leg in FOOT) {
+    const b = bump(u0 + OFFSET[leg]), p = FOOT[leg], n = Math.hypot(p[0], p[1]);
+    sx -= SHIFT * p[0] / n * b; sy -= SHIFT * p[1] / n * b;
   }
-  // 목: 목표 자세로 부드럽게 (0.4 s 시간 상수)
+
+  for (const leg in FOOT) {
+    const p = FOOT[leg], [fwd, lift] = phase(u0 + OFFSET[leg]);
+    // 보폭 벡터: 전진 v 는 앞뒤, 회전 turn 은 발 위치의 접선 방향 (-y, x)
+    const dx = STRIDE * (v + turn * (-p[1]) / TURN_R) / 2, dy = STRIDE * (turn * p[0] / TURN_R) / 2;
+    const dp = [dx * fwd - sx * amp, dy * fwd - sy * amp, LIFT * lift * amp];   // 몸을 s 만큼 옮기려면 발은 -s
+    const { joints, J } = LEGS[leg], dq = ik(J, dp);
+    joints.forEach((j, k) => sim.set('a_' + leg + '_' + j, STAND_Q[j] + dq[k]));
+    for (const j of (leg[0] === 'f' ? ['sh_rot', 'fore_rot'] : [])) sim.set('a_' + leg + '_' + j, STAND_Q[j]);
+  }
+  sim.set('a_pelvis_yaw', 0);
   const nt = neckTarget(mode, t, w), b = 1 - Math.exp(-dt / 0.4);
-  for (let k = 0; k < 2; k++) { neck[k] += (nt[k] - neck[k]) * b; c[17 + k] = neck[k]; }
-
-  for (let k = 0; k < 19; k++) {
-    const lo = model.actuator_ctrlrange[2 * k], hi = model.actuator_ctrlrange[2 * k + 1];
-    data.ctrl[k] = clamp(c[k], lo, hi);
-  }
-  if (name !== shown) { shown = name; sim.log('육지거북(대각): ' + name + ' (t=' + t.toFixed(1) + 's)'); }
+  for (let k = 0; k < 2; k++) neck[k] += (nt[k] - neck[k]) * b;
+  sim.set('a_neck_yaw', neck[0]); sim.set('a_neck_pitch', neck[1]);
+  if (name !== shown) { shown = name; sim.log('육지거북: ' + name + ' (t=' + t.toFixed(1) + 's)'); }
 }`,
   },
   tt_keys: {
@@ -607,7 +613,7 @@ function control(model, data, t) {
 const LT = L.land_tortoise.code;
 const ltPlan = (plan: string, keyboard = false) => {
   let c = LT.replace(/const PLAN = \[[\s\S]*?\n\];/, `const PLAN = [\n${plan}\n];`);
-  if (keyboard) c = c.replace('if (keys.used) {', 'if (true) {');
+  if (keyboard) c = c.replace('if (kbOn) {', 'if (true) {');
   return c;
 };
 
@@ -1252,11 +1258,11 @@ function control(model, data, t) {
 
 export const MOTION_SETS: MotionSet[] = [
   {
-    assets: ['land-tortoise'], nu: 19, acts: ['a_fl_sh_pro', 'a_hr_knee', 'a_neck_pitch'],
+    assets: ['land-tortoise'], nu: 23, acts: ['a_fl_girdle_yaw', 'a_hr_hip_pro', 'a_neck_pitch'],
     motions: [
       { id: 'demo', name: '자동 데모', desc: '전진 → 왼쪽으로 돌기 → 전진 → 풀 뜯기 → 후진 → 오른쪽으로 돌기를 반복합니다. 키를 누르면 키보드 조종으로 바뀝니다.', keys: 'W/S 전진·후진, A/D 회전, E 풀 뜯기, Q 고개 들기', code: LT },
-      { id: 'forward', name: '앞으로 걷기', desc: '대각 보행으로 계속 앞으로 걷습니다 (방향 유지).', code: ltPlan("  [1000, 1, 0, 'walk', '전진'],") },
-      { id: 'back', name: '뒤로 걷기', desc: '대각 보행으로 뒤로 걷습니다.', code: ltPlan("  [1000, -1, 0, 'walk', '후진'],") },
+      { id: 'forward', name: '앞으로 걷기', desc: '한 다리씩 들며(무게 옮기기) 계속 앞으로 걷습니다 (방향 유지).', code: ltPlan("  [1000, 1, 0, 'walk', '전진'],") },
+      { id: 'back', name: '뒤로 걷기', desc: '한 다리씩 들며 뒤로 걷습니다.', code: ltPlan("  [1000, -1, 0, 'walk', '후진'],") },
       { id: 'turn-left', name: '왼쪽으로 돌기', desc: '제자리에서 왼쪽으로 돕니다.', code: ltPlan("  [1000, 0, 1, 'walk', '왼쪽으로 돌기'],") },
       { id: 'turn-right', name: '오른쪽으로 돌기', desc: '제자리에서 오른쪽으로 돕니다.', code: ltPlan("  [1000, 0, -1, 'walk', '오른쪽으로 돌기'],") },
       { id: 'circle', name: '원 그리며 걷기', desc: '전진하면서 왼쪽으로 천천히 돌아 큰 원을 그립니다.', code: ltPlan("  [1000, 1, 0.5, 'walk', '원 그리기'],") },
