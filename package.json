@@ -1,6 +1,6 @@
 {
   "name": "mujoco-studio",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "브라우저·데스크톱용 MuJoCo 물리 시뮬레이션 스튜디오 (뷰어, 플레이그라운드, MJCF 에디터, URDF·CAD 변환)",
   "main": "electron/main.cjs",
   "scripts": {
@@ -66,6 +66,15 @@
     },
     "portable": {
       "artifactName": "MuJoCo-Studio-${version}-x64-portable.${ext}"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "dist",
+        "to": "dist-extra",
+        "filter": [
+          "**/*.obj"
+        ]
+      }
+    ]
   }
 }

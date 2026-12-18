@@ -24,8 +24,13 @@ function serve(req) {
   const url = new URL(req.url);
   let rel = decodeURIComponent(url.pathname);
   if (rel === '/' || rel === '') rel = '/index.html';
-  const file = path.normalize(path.join(DIST, rel));
+  let file = path.normalize(path.join(DIST, rel));
   if (!file.startsWith(DIST)) return new Response('forbidden', { status: 403 });
+  // electron-builder 는 *.obj 를 (C 오브젝트 파일로 보고) asar 에서 빼므로, 패키지에서는 resources/dist-extra 에 따로 둠
+  if (!fs.existsSync(file) && app.isPackaged) {
+    const extra = path.normalize(path.join(process.resourcesPath, 'dist-extra', rel));
+    if (extra.startsWith(path.join(process.resourcesPath, 'dist-extra'))) file = extra;
+  }
   try {
     const data = fs.readFileSync(file);
     return new Response(data, { headers: { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' } });
@@ -59,8 +64,19 @@ function createWindow() {
     win.webContents.on('console-message', (e) => { if (e.level === 'error') errors.push(e.message); });
     win.webContents.once('did-finish-load', () => setTimeout(async () => {
       const r = await win.webContents.executeJavaScript(`(async () => {
-        await new Promise((r) => setTimeout(r, 5000));
-        return { title: document.title, status: document.querySelector('.sim-status')?.textContent || '', canvas: !!document.querySelector('canvas'), ver: document.body.textContent.match(/MuJoCo [0-9.]+ \\(WASM\\)/)?.[0] || '' };
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        await sleep(5000);
+        const asset = ${JSON.stringify(process.env.MJS_SMOKE_ASSET || '')};   // 라이브러리 모델 하나를 열어 동작 첫 버튼 실행
+        let motion = '';
+        if (asset) {
+          location.hash = '#/library'; await sleep(2500);
+          const card = [...document.querySelectorAll('.asset-card')].find((c) => c.textContent.includes(asset));
+          [...card.querySelectorAll('button')].find((b) => b.textContent.includes('시뮬레이션')).click(); await sleep(4000);
+          const btn = document.querySelector('.motion-btn'); motion = btn?.querySelector('b')?.textContent || '';
+          btn?.click(); await sleep(6000);
+          motion += ' / ' + (document.querySelector('.motion-log')?.textContent || '');
+        }
+        return { motion, title: document.title, status: document.querySelector('.sim-status')?.textContent || '', canvas: !!document.querySelector('canvas'), ver: document.body.textContent.match(/MuJoCo [0-9.]+ \\(WASM\\)/)?.[0] || '' };
       })()`);
       if (process.env.MJS_SMOKE.endsWith('.png')) fs.writeFileSync(process.env.MJS_SMOKE, (await win.webContents.capturePage()).toPNG());
       console.log('SMOKE', JSON.stringify({ ...r, errors }));
