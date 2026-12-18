@@ -11,6 +11,22 @@ npm run dev
 
 브라우저에서 http://localhost:5173 을 엽니다. 배포용 정적 빌드는 `npm run build`로 만들고, 결과물은 `dist/`에 생깁니다.
 
+## 데스크톱 앱 (Windows)
+
+[Releases](https://github.com/samcho93/mujoco-studio/releases)에서 내려받을 수 있습니다.
+
+- `MuJoCo-Studio-Setup-<버전>-x64.exe`: 설치형 (시작 메뉴·바탕 화면 바로 가기)
+- `MuJoCo-Studio-<버전>-x64-portable.exe`: 설치 없이 바로 실행
+
+코드 서명이 없어서 처음 실행할 때 Windows SmartScreen 경고가 뜰 수 있습니다. 이때는 **추가 정보 → 실행**을 누르세요. 저장한 프로젝트와 스크립트는 웹 버전과 따로, 앱 안에 저장됩니다.
+
+직접 빌드하려면 다음 명령을 씁니다. 결과물은 `release/`에 생깁니다.
+
+```powershell
+npm run electron     # 빌드 후 Electron 창으로 실행
+npm run dist:win     # 설치형 + 포터블 exe 만들기
+```
+
 ## 기능
 
 | 도구 | 내용 |
