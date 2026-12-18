@@ -2406,6 +2406,14 @@ export const BUILTIN_ASSETS: BuiltinAsset[] = [
     xml: trackedDrive,
   },
   {
+    id: 'skydio-x2', name: '쿼드로터 드론 (Skydio X2)', nameEn: 'Quadrotor Drone (Skydio X2)', category: 'robot',
+    description: 'MuJoCo Menagerie 의 Skydio X2 드론 모델(Apache-2.0, 파일 원본 그대로)입니다. 질량 1.325 kg, 모터 4개가 각각 0~13 N 의 추력과 프로펠러 반작용 토크를 냅니다. 플레이그라운드 제어 탭의 🎬 동작에는 위치 제어(추력 방향) → 자세 제어(회전 오차) → 믹서(모터 4개로 분배)로 이어지는 비행 컨트롤러가 들어 있어 정지비행, 사각형·원·8자 비행, 나선 상승, 바람 속 정지비행, 착륙, 키보드 조종(W/S/A/D, Q/E 회전, R/V 상승·하강)을 해 볼 수 있습니다.',
+    tags: ['드론', 'drone', 'quadrotor', '쿼드로터', '비행 제어', 'Menagerie'],
+    features: ['free joint', 'motor actuator on site (thrust + yaw torque gear)', 'fluid drag (density/viscosity)', 'textured OBJ mesh', 'gyro/accelerometer/framequat sensor', 'trackcom camera', 'keyframe (hover ctrl)'],
+    xml: '',
+    hosted: { dir: 'hosted/skydio-x2/', main: 'scene.xml', size: '0.8 MB', thumb: 'hosted/skydio-x2/thumb.jpg' },
+  },
+  {
     id: 'robot-tortoise-skin', name: '로봇 거북이 (실사 메시)', nameEn: 'Robot Tortoise (textured mesh)', category: 'robot',
     description: '실사 거북이 3D 메시(490만 삼각형 GLB)를 하나의 스킨 메시(6만 삼각형)로 단순화해 로봇 거북이와 같은 관절(15개 위치 서보)에 입힌 모델입니다. 정점이 등껍질·목·다리 뼈를 가중치로 섞어 따라가므로(<skin>) 다리와 목이 움직여도 이음매가 벌어지지 않습니다. 무게 20 kg이며, 발이 잔디를 누른 압력(접촉력 ÷ 발바닥 면적)에 따라 발자국이 남습니다. 텍스처가 있는 메시라 사이트에서 파일 묶음을 받아 엽니다. 관절 이름과 순서가 같아 스크립트 → "로봇 거북이 걷기" 템플릿으로 그대로 걷습니다. 충돌은 등껍질 볼록 껍질·다리 캡슐·발 타원체(그룹 3)로 처리합니다.',
     tags: ['거북이', 'tortoise', '4족', '보행', '텍스처 메시', 'GLB'],

@@ -555,6 +555,176 @@ function control(model, data, t) {
   if (name !== shown) { shown = name; sim.log('육지거북: ' + name + ' (t=' + t.toFixed(1) + 's)'); }
 }`,
   },
+  drone_x2: {
+    label: '드론(Skydio X2): 위치·자세 제어 비행',
+    code: `// 에셋 라이브러리의 "쿼드로터 드론 (Skydio X2)"용 비행 컨트롤러
+// 모터 4개(thrust1~4)는 각각 위로 미는 힘(0~13 N)과 프로펠러 반작용 토크를 냅니다.
+// 드론은 기울어져야 옆으로 갈 수 있으므로, 제어는 두 단계로 나눕니다 (cascade 제어):
+//   1) 위치 제어: 목표 위치·속도와의 차이로 "필요한 가속도"를 구하고, 중력을 더해 필요한 추력 벡터 T 를 만듭니다.
+//      몸통 z축을 T 방향으로 기울이면 그 방향으로 가속합니다 (기울기는 MAX_TILT 로 제한).
+//   2) 자세 제어: 목표 자세(z축 = T 방향, 머리 = 목표 yaw)와 현재 자세의 차이(회전 오차)와 각속도로 토크를 구합니다.
+//   3) 믹서: 총 추력 F 와 토크(roll·pitch·yaw)를 네 모터의 힘으로 나눕니다.
+//      roll  = 왼쪽 모터(2,3) − 오른쪽 모터(1,4),  pitch = 뒤 모터(1,2) − 앞 모터(3,4),
+//      yaw   = 반시계 프로펠러(2,4) − 시계 프로펠러(1,3)  (gear 의 0.0201 = 추력 1 N 당 반작용 토크)
+// 비행 경로는 PLAN 순서표로 정합니다. 각 구간은 부드럽게 출발·정지(최소 저크 곡선)하도록 시간을 휘어 씁니다.
+//
+// 조종 (3D 뷰를 한 번 클릭한 뒤):  W / S 앞 / 뒤,  A / D 왼쪽 / 오른쪽,  Q / E 왼쪽 / 오른쪽으로 돌기,  R / V 위 / 아래
+// 키를 한 번도 누르지 않으면 PLAN 을 따라 자동 비행합니다.
+
+// ---- 기체·제어 설정 ----
+const MASS = 1.325, G = 9.81;            // 기체 질량(kg): 로터 0.25 × 4 + 몸통 0.325
+const ARM_X = 0.14, ARM_Y = 0.18, YAW_K = 0.0201;   // 모터 위치(m), 추력 1 N 당 반작용 토크(N·m)
+const KP = 4.0, KD = 3.2, KI = 0.8;      // 위치 게인 (P: 위치 오차, D: 속도 오차, I: 오차 적분 — 바람처럼 계속 미는 힘을 이겨냄)
+const KR = [1.4, 1.2, 0.5], KW = [0.22, 0.18, 0.12];   // 자세 게인 (roll, pitch, yaw): 회전 오차, 각속도
+const MAX_TILT = 0.5;                    // 최대 기울기(rad, 약 29°)
+const MAX_ACC = 4.0;                     // 위치 제어가 요구할 수 있는 최대 수평 가속도(m/s²)
+const YAW_RATE = 1.5;                    // 목표 yaw 가 바뀔 때 최대 회전 속도(rad/s)
+
+// ---- 비행 순서표 ----
+// ['hold', 시간, yaw?]                      : 제자리 정지비행
+// ['goto', 시간, x, y, z, yaw?]              : (x, y, z) 로 직선 이동 (출발 지점 기준 상대 좌표, z 는 바닥에서 높이)
+// ['circle', 시간, 중심x, 중심y, 바퀴수, yaw?] : 지금 위치에서 중심 둘레를 돎 (+ 반시계)
+// ['eight', 시간, 가로, 세로, 횟수, yaw?]     : 지금 위치를 지나는 8자 비행
+// ['land', 시간]                            : 내려앉아 모터 끄기
+// yaw: 숫자(rad, 0 = +x 방향)면 그 방향으로, 'path' 면 가는 방향을 바라봄, 생략하면 그대로
+const PLAN = [
+  ['goto', 3, 0, 0, 1.2, 0, '이륙'],
+  ['hold', 2, 0, '정지비행'],
+  ['goto', 3, 1.5, 0, 1.2, 'path', '사각형 비행'],
+  ['goto', 3, 1.5, 1.5, 1.2, 'path', '사각형 비행'],
+  ['goto', 3, 0, 1.5, 1.2, 'path', '사각형 비행'],
+  ['goto', 3, 0, 0, 1.2, 'path', '사각형 비행'],
+  ['hold', 1.5, 0, '정지비행'],
+  ['circle', 10, -1.2, 0, 1, 'path', '원 비행'],
+  ['eight', 12, 1.5, 0.9, 1, 'path', '8자 비행'],
+  ['goto', 6, 0, 0, 2.2, 6.283, '나선 상승 (제자리 회전)'],
+  ['goto', 3, 0, 0, 1.0, 6.283, '하강'],
+  ['land', 4, '착륙'],
+  ['hold', 2, '착륙'],
+];
+const LOOP = true;          // 순서표를 다 돌면 처음부터 다시
+const GUST = 0;             // 바람 세기(N): 0 보다 크면 몸통에 무작위로 바뀌는 수평 힘을 가함
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const minjerk = (s) => { s = clamp(s, 0, 1); return s * s * s * (10 - 15 * s + 6 * s * s); };
+function rotm(q) {          // 쿼터니언(w,x,y,z) → 회전행렬 (행 우선, 열 = 몸통 x·y·z 축)
+  const [w, x, y, z] = q;
+  return [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+          2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+          2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)];
+}
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const n = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / n, a[1] / n, a[2] / n]; };
+
+// 순서표 → 시간 t 의 목표 위치 [x, y, z], 목표 yaw(또는 'path'), 이름, 착륙 여부
+let segs = null;
+function buildSegs(p0, yaw0) {
+  segs = []; let p = p0.slice(), yaw = yaw0, t = 0;
+  for (const s of PLAN) {
+    const [type, dur] = s, seg = { type, t0: t, dur, from: p.slice(), yawFrom: yaw };
+    if (type === 'hold') { seg.to = p.slice(); seg.yaw = s[2]; seg.name = s[3] ?? s[2]; }
+    else if (type === 'goto') { seg.to = [p0[0] + s[2], p0[1] + s[3], s[4]]; seg.yaw = s[5]; seg.name = s[6]; }
+    else if (type === 'circle') { seg.c = [p0[0] + s[2], p0[1] + s[3]]; seg.laps = s[4]; seg.yaw = s[5]; seg.name = s[6]; seg.to = p.slice(); }
+    else if (type === 'eight') { seg.a = s[2]; seg.b = s[3]; seg.n = s[4]; seg.yaw = s[5]; seg.name = s[6]; seg.to = p.slice(); }
+    else if (type === 'land') { seg.to = [p[0], p[1], 0.0]; seg.name = s[2]; }
+    if (typeof seg.yaw === 'number') yaw = seg.yaw;
+    segs.push(seg); p = seg.to.slice(); t += dur;
+  }
+  segs.total = t;
+}
+function pathAt(seg, u) {   // u: 0..1 (휘어진 시간)
+  const f = seg.from;
+  if (seg.type === 'circle') {
+    const r = Math.hypot(f[0] - seg.c[0], f[1] - seg.c[1]), a0 = Math.atan2(f[1] - seg.c[1], f[0] - seg.c[0]), a = a0 + 2 * Math.PI * seg.laps * u;
+    return [seg.c[0] + r * Math.cos(a), seg.c[1] + r * Math.sin(a), f[2]];
+  }
+  if (seg.type === 'eight') {
+    const a = 2 * Math.PI * seg.n * u;
+    return [f[0] + seg.a * Math.sin(a), f[1] + seg.b * Math.sin(2 * a) / 2, f[2]];
+  }
+  return [f[0] + (seg.to[0] - f[0]) * u, f[1] + (seg.to[1] - f[1]) * u, f[2] + (seg.to[2] - f[2]) * u];
+}
+function target(t) {
+  let tt = LOOP ? t % segs.total : Math.min(t, segs.total - 1e-6), seg = segs[segs.length - 1];
+  for (const s of segs) if (tt < s.t0 + s.dur) { seg = s; break; }
+  const k = (tt - seg.t0) / seg.dur, u = (seg.type === 'circle' || seg.type === 'eight') ? minjerk(k) : minjerk(k);
+  const h = 0.01, p = pathAt(seg, u), p2 = pathAt(seg, minjerk(k + h / seg.dur)), p1 = pathAt(seg, minjerk(k - h / seg.dur));
+  const v = [0, 1, 2].map((i) => (p2[i] - p1[i]) / (2 * h));
+  let yaw = seg.yaw;
+  if (typeof yaw === 'number' && seg.type !== 'hold') yaw = seg.yawFrom + (yaw - seg.yawFrom) * u;   // 2π 같은 큰 회전도 그대로 보간
+  return { p, v, yaw, name: seg.name, land: seg.type === 'land', landK: k, first: tt < 0.02 };
+}
+
+// ---- 키보드 ----
+const keys = new Proxy({}, { get: (_, k) => sim.key(String(k)) });
+
+let last = 0, ei = [0, 0, 0], yawD = 0, shown = '', kb = false, sp = null, off = false, t0 = 0, gust = [0, 0], gustT = 0;
+function control(model, data, t) {
+  if (!sim.hasAct('thrust1') || !sim.hasAct('thrust4') || model.nu !== 4) return;   // Skydio X2 모델이 아니면 아무것도 안 함
+  const q = [data.qpos[3], data.qpos[4], data.qpos[5], data.qpos[6]], R = rotm(q);
+  const pos = [data.qpos[0], data.qpos[1], data.qpos[2]], vel = [data.qvel[0], data.qvel[1], data.qvel[2]], w = [data.qvel[3], data.qvel[4], data.qvel[5]];
+  const yaw = Math.atan2(R[3], R[0]);
+  if (t < last || !segs) { buildSegs([pos[0], pos[1], Math.max(pos[2], 0)], yaw); ei = [0, 0, 0]; yawD = yaw; shown = ''; kb = false; sp = null; off = false; }
+  const dt = Math.max(0, t - last); last = t;
+
+  // 목표 정하기: 키보드(한 번이라도 조종 키를 누르면) 또는 순서표
+  if (['w', 'a', 's', 'd', 'q', 'e', 'r', 'v'].some((k) => keys[k])) kb = true;
+  let tg;
+  if (kb) {
+    if (!sp) sp = { p: [pos[0], pos[1], Math.max(pos[2], 0.5)], yaw };
+    const f = (keys.w ? 1 : 0) - (keys.s ? 1 : 0), l = (keys.a ? 1 : 0) - (keys.d ? 1 : 0), u = (keys.r ? 1 : 0) - (keys.v ? 1 : 0);
+    const spd = keys.shift ? 3 : 1.5, c = Math.cos(sp.yaw), s = Math.sin(sp.yaw);
+    const v = [spd * (f * c - l * s), spd * (f * s + l * c), u * 0.8];
+    for (let i = 0; i < 3; i++) sp.p[i] += v[i] * dt;
+    sp.p[2] = clamp(sp.p[2], 0.15, 8);
+    sp.yaw += ((keys.q ? 1 : 0) - (keys.e ? 1 : 0)) * 1.5 * dt;
+    tg = { p: sp.p, v, yaw: sp.yaw, name: '키보드', land: false };
+    off = false;
+  } else tg = target(t);
+  if (tg.name !== shown) { shown = tg.name; sim.log('드론: ' + tg.name + ' (t=' + t.toFixed(1) + 's)'); }
+
+  // 착륙: 바닥에 닿으면 모터를 끔. 순서표가 처음으로 돌아가면 다시 켬
+  if (!kb && tg.first) off = false;
+  if (tg.land && tg.landK > 0.6 && pos[2] < 0.03 && Math.hypot(vel[0], vel[1], vel[2]) < 0.15) off = true;
+  if (off) { for (let i = 1; i <= 4; i++) sim.set('thrust' + i, 0); ei = [0, 0, 0]; yawD = yaw; return; }
+
+  // 목표 yaw (회전 속도 제한)
+  let yt = tg.yaw;
+  if (yt === 'path') yt = Math.hypot(tg.v[0], tg.v[1]) > 0.15 ? Math.atan2(tg.v[1], tg.v[0]) : yawD;
+  if (typeof yt === 'number') yawD += clamp(wrap(yt - yawD), -YAW_RATE * dt, YAW_RATE * dt);
+
+  // 1) 위치 제어 → 필요한 추력 벡터
+  const ep = [0, 1, 2].map((i) => tg.p[i] - pos[i]), ev = [0, 1, 2].map((i) => tg.v[i] - vel[i]);
+  for (let i = 0; i < 3; i++) ei[i] = clamp(ei[i] + ep[i] * dt, -2, 2);
+  let a = [0, 1, 2].map((i) => KP * ep[i] + KD * ev[i] + KI * ei[i]);
+  const ah = Math.hypot(a[0], a[1]); if (ah > MAX_ACC) { a[0] *= MAX_ACC / ah; a[1] *= MAX_ACC / ah; }
+  let T = [MASS * a[0], MASS * a[1], MASS * Math.max(a[2] + G, 0.3 * G)];
+  const th = Math.hypot(T[0], T[1]), lim = T[2] * Math.tan(MAX_TILT);
+  if (th > lim) { T[0] *= lim / th; T[1] *= lim / th; }
+  const bz = [R[2], R[5], R[8]];
+  const F = T[0] * bz[0] + T[1] * bz[1] + T[2] * bz[2];       // 몸통 z축 방향 성분만 낼 수 있음
+
+  // 2) 자세 제어: 목표 자세 Rd = [xd yd zd]
+  const zd = norm(T), xc = [Math.cos(yawD), Math.sin(yawD), 0], yd = norm(cross(zd, xc)), xd = cross(yd, zd);
+  const Rd = [xd[0], yd[0], zd[0], xd[1], yd[1], zd[1], xd[2], yd[2], zd[2]];
+  // e = ½ vee(Rdᵀ R − Rᵀ Rd)
+  const M = (A, B, i, j) => A[i] * B[j] + A[3 + i] * B[3 + j] + A[6 + i] * B[6 + j];   // (Aᵀ B)_ij
+  const eR = [0.5 * (M(Rd, R, 2, 1) - M(R, Rd, 2, 1)), 0.5 * (M(Rd, R, 0, 2) - M(R, Rd, 0, 2)), 0.5 * (M(Rd, R, 1, 0) - M(R, Rd, 1, 0))];
+  const tau = [0, 1, 2].map((i) => -KR[i] * eR[i] - KW[i] * w[i]);
+
+  // 3) 믹서: [F, τx, τy, τz] → 모터 1~4 (1 뒤오른쪽, 2 뒤왼쪽, 3 앞왼쪽, 4 앞오른쪽)
+  const fx = tau[0] / (4 * ARM_Y), fy = tau[1] / (4 * ARM_X), fz = tau[2] / (4 * YAW_K), f0 = F / 4;
+  const mot = [f0 - fx + fy - fz, f0 + fx + fy + fz, f0 + fx - fy - fz, f0 - fx - fy + fz];
+  for (let i = 0; i < 4; i++) sim.set('thrust' + (i + 1), clamp(mot[i], 0, 13));
+
+  // 바람 (GUST > 0 일 때): 2초마다 방향·세기가 바뀌는 수평 힘
+  if (GUST > 0) {
+    if (t - gustT > 2 || t < gustT) { gustT = t; const ang = Math.random() * 2 * Math.PI, g = GUST * (0.5 + Math.random() * 0.5); gust = [g * Math.cos(ang), g * Math.sin(ang)]; }
+    const b = sim.body('x2'); data.xfrc_applied[6 * b] = gust[0]; data.xfrc_applied[6 * b + 1] = gust[1];
+  }
+}`,
+  },
   tt_keys: {
     label: '궤도 거북이: 키보드 조종',
     code: TT_CORE + `
@@ -614,6 +784,16 @@ const LT = L.land_tortoise.code;
 const ltPlan = (plan: string, keyboard = false) => {
   let c = LT.replace(/const PLAN = \[[\s\S]*?\n\];/, `const PLAN = [\n${plan}\n];`);
   if (keyboard) c = c.replace('if (kbOn) {', 'if (true) {');
+  return c;
+};
+
+// 드론: 같은 비행 컨트롤러에 순서표(PLAN)·설정만 바꿔 여러 동작을 만든다
+const DR = L.drone_x2.code;
+const drPlan = (plan: string, opts: { loop?: boolean; gust?: number; keyboard?: boolean } = {}) => {
+  let c = DR.replace(/const PLAN = \[[\s\S]*?\n\];/, `const PLAN = [\n${plan}\n];`);
+  if (opts.loop === false) c = c.replace('const LOOP = true;', 'const LOOP = false;');
+  if (opts.gust) c = c.replace('const GUST = 0;', `const GUST = ${opts.gust};`);
+  if (opts.keyboard) c = c.replace("if (['w', 'a', 's', 'd', 'q', 'e', 'r', 'v'].some((k) => keys[k])) kb = true;", 'kb = true;   // 키보드 조종 전용');
   return c;
 };
 
@@ -1257,6 +1437,20 @@ function control(model, data, t) {
 };
 
 export const MOTION_SETS: MotionSet[] = [
+  {
+    assets: ['skydio-x2'], nu: 4, acts: ['thrust1', 'thrust4'],
+    motions: [
+      { id: 'demo', name: '자동 비행 데모', desc: '이륙 → 정지비행 → 사각형 → 원 → 8자 → 제자리 회전하며 상승 → 하강·착륙을 반복합니다. 키를 누르면 키보드 조종으로 바뀝니다.', keys: 'W/S 앞·뒤, A/D 왼쪽·오른쪽, Q/E 회전, R/V 상승·하강', code: DR },
+      { id: 'hover', name: '이륙 후 정지비행', desc: '1.2 m 높이로 올라가 제자리에 떠 있으면서 천천히 주위를 둘러봅니다. Ctrl+드래그로 밀어 보면 제자리로 돌아옵니다.', code: drPlan("  ['goto', 3, 0, 0, 1.2, 0, '이륙'],\n  ['hold', 2, 0, '정지비행'],\n  ['goto', 8, 0, 0, 1.2, 1.57, '둘러보기'],\n  ['goto', 8, 0, 0, 1.2, -1.57, '둘러보기'],\n  ['goto', 6, 0, 0, 1.2, 0, '둘러보기'],\n  ['hold', 1000, 0, '정지비행'],", { loop: false }) },
+      { id: 'square', name: '사각형 비행', desc: '한 변 1.5 m 사각형을 따라 날며 모서리마다 진행 방향으로 몸을 돌립니다.', code: drPlan("  ['goto', 3, 0, 0, 1.2, 0, '이륙'],\n  ['goto', 3, 1.5, 0, 1.2, 'path', '사각형 비행'],\n  ['goto', 3, 1.5, 1.5, 1.2, 'path', '사각형 비행'],\n  ['goto', 3, 0, 1.5, 1.2, 'path', '사각형 비행'],\n  ['goto', 3, 0, 0, 1.2, 'path', '사각형 비행'],\n  ['hold', 1, 'path', '사각형 비행'],") },
+      { id: 'circle', name: '원 비행', desc: '반지름 1.2 m 원을 따라 진행 방향을 바라보며 계속 돕니다.', code: drPlan("  ['goto', 3, 0, 0, 1.2, 0, '이륙'],\n  ['circle', 9, -1.2, 0, 1, 'path', '원 비행'],\n  ['circle', 9, -1.2, 0, 1, 'path', '원 비행'],\n  ['circle', 9, -1.2, 0, 1, 'path', '원 비행'],\n  ['goto', 3, 0, 0, 0.3, 'path', '내려오기'],") },
+      { id: 'eight', name: '8자 비행', desc: '가로 3 m · 세로 0.9 m 8자를 그리며 납니다.', code: drPlan("  ['goto', 3, 0, 0, 1.2, 0, '이륙'],\n  ['eight', 12, 1.5, 0.9, 1, 'path', '8자 비행'],\n  ['eight', 12, 1.5, 0.9, 1, 'path', '8자 비행'],\n  ['goto', 3, 0, 0, 0.3, 0, '내려오기'],") },
+      { id: 'spiral', name: '나선 상승·하강', desc: '제자리에서 한 바퀴씩 돌면서 2.5 m 까지 올라갔다가 내려옵니다.', code: drPlan("  ['goto', 3, 0, 0, 1.0, 0, '이륙'],\n  ['goto', 8, 0, 0, 2.5, 6.283, '돌며 상승'],\n  ['hold', 1.5, '정지비행'],\n  ['goto', 8, 0, 0, 1.0, 0, '돌며 하강'],\n  ['hold', 1.5, '정지비행'],") },
+      { id: 'wind', name: '바람 속 정지비행', desc: '2초마다 방향·세기가 바뀌는 옆바람(최대 2.5 N)을 맞습니다. 몸을 바람 쪽으로 기울여 버티고, 밀려나도 곧 제자리로 돌아옵니다.', code: drPlan("  ['goto', 3, 0, 0, 1.2, 0, '이륙'],\n  ['hold', 1000, 0, '바람 속 정지비행'],", { loop: false, gust: 2.5 }) },
+      { id: 'land', name: '착륙', desc: '천천히 내려앉아 모터를 끕니다.', code: drPlan("  ['hold', 1, 0, '정지비행'],\n  ['land', 4, '착륙'],\n  ['hold', 1000, '착륙'],", { loop: false }) },
+      { id: 'keys', name: '키보드 조종', desc: '3D 뷰를 한 번 클릭한 뒤 키보드로 조종합니다. Shift 를 누르면 빨라집니다.', keys: 'W/S 앞·뒤, A/D 왼쪽·오른쪽, Q/E 회전, R/V 상승·하강', code: drPlan("  ['hold', 1000, 0, '대기'],", { keyboard: true }) },
+    ],
+  },
   {
     assets: ['land-tortoise'], nu: 23, acts: ['a_fl_girdle_yaw', 'a_hr_hip_pro', 'a_neck_pitch'],
     motions: [

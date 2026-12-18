@@ -1,0 +1,2 @@
+Skydio X2 model from MuJoCo Menagerie (https://github.com/google-deepmind/mujoco_menagerie/tree/main/skydio_x2).
+Assets provided by Skydio under the Apache License 2.0 (see LICENSE). Files are unmodified.
