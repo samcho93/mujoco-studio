@@ -13,26 +13,52 @@ const LATERAL = { hind_l: 0.0, front_l: 0.25, hind_r: 0.5, front_r: 0.75 }; // �
 const TROT = { front_l: 0.0, hind_r: 0.0, front_r: 0.5, hind_l: 0.5 };       // 대각선 두 다리씩 (빠름)
 
 // 걸음 정의: stride = 다리별 보폭 배율(+ 앞으로, - 뒤로, 0 제자리), period 주기(s), swing 공중 비율
+// 한 다리씩 드는 걸음(LATERAL)은 기본으로 무게 옮기기(shift, m)를 켬: 다리를 들기 전에 몸을 나머지 세 다리 쪽으로 옮겨
+// 대각선 두 다리로만 버티며 뒤뚱거리는 것을 막음. 그만큼 공중 비율을 줄이고(0.2) 보폭을 키움(reach).
 function gait(stride, opt = {}) {
   if (typeof stride === 'number') stride = { front_l: stride, front_r: stride, hind_l: stride, hind_r: stride };
-  return { stride, period: opt.period ?? 4.0, swing: opt.swing ?? 0.25, offset: opt.offset ?? LATERAL, lift: opt.lift ?? 1.0 };
+  const offset = opt.offset ?? LATERAL, lat = offset === LATERAL;
+  return { stride, period: opt.period ?? 4.0, swing: opt.swing ?? (lat ? 0.2 : 0.25), offset, lift: opt.lift ?? 1.0,
+    shift: opt.shift ?? (lat ? 0.05 : 0), reach: opt.reach ?? (lat ? 1.33 : 1) };
 }
 const WALK = gait(1), BACK = gait(-1);
-const TROT_FWD = gait(1, { period: 2.0, swing: 0.45, offset: TROT });
-const TURN_LEFT = gait({ front_l: -1, hind_l: -1, front_r: 1, hind_r: 1 }, { period: 2.0, swing: 0.45, offset: TROT });
-const TURN_RIGHT = gait({ front_l: 1, hind_l: 1, front_r: -1, hind_r: -1 }, { period: 2.0, swing: 0.45, offset: TROT });
+const TROT_FWD = gait(1, { period: 2.0, swing: 0.45, offset: TROT, lift: 0.6 });   // 발을 낮게 들어 덜 흔들림
+const TURN_LEFT = gait({ front_l: -1, hind_l: -1, front_r: 1, hind_r: 1 }, { period: 2.4 });   // 한 다리씩 + 무게 옮기기
+const TURN_RIGHT = gait({ front_l: 1, hind_l: 1, front_r: -1, hind_r: -1 }, { period: 2.4 });
 
 function phase(u, swing) {          // [앞뒤 -1..1, 들기 0..1]
   u = ((u % 1) + 1) % 1;
   if (u < swing) { const s = u / swing; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; }
   return [1 - 2 * (u - swing) / (1 - swing), 0];
 }
+// 무게 옮기기: 다리 붙은 방향(yaw 축 기준 각도°)과 발까지 수평 거리(m), 몸 중심에서 본 발 방향
+const MOUNT = { front_l: 30, front_r: -30, hind_l: 150, hind_r: -150 }, REACH = { front_l: 0.21, front_r: 0.21, hind_l: 0.13, hind_r: 0.13 };
+const FOOT_DIR = { front_l: [0.7, 0.7], front_r: [0.7, -0.7], hind_l: [-0.7, 0.7], hind_r: [-0.7, -0.7] };
+function swingBump(u, swing, lead = 0.08) {   // 그 다리가 공중에 있는 구간(앞뒤로 lead 만큼 넓힘)에서 1, 가장자리는 부드럽게
+  u = (((u + lead) % 1) + 1) % 1;
+  const w = swing + 2 * lead;
+  if (u > w) return 0;
+  const k = Math.min(u / lead, (w - u) / lead, 1);
+  return k * k * (3 - 2 * k);
+}
+// 몸을 (sx, sy) 만큼 옮기려면 디딘 발을 반대로 밀어야 함 → 각 다리 yaw 를 발 접선 방향으로 돌림
+function shiftYaw(ctrl, t, g, amp) {
+  let sx = 0, sy = 0;
+  for (const leg in FOOT_DIR) {
+    const b = swingBump(t / g.period + g.offset[leg], g.swing);
+    sx -= g.shift * FOOT_DIR[leg][0] * b; sy -= g.shift * FOOT_DIR[leg][1] * b;
+  }
+  for (const leg in MOUNT) {
+    const a = MOUNT[leg] * Math.PI / 180;
+    ctrl[IDX[leg]] += -(sx * -Math.sin(a) + sy * Math.cos(a)) / REACH[leg] * amp;
+  }
+}
 // 네 다리 제어값 쓰기. amp(0..1)로 걸음 전체 크기를 키우고 줄임
 function legs(ctrl, t, g, amp) {
   for (const leg in IDX) {
     const i = IDX[leg], side = leg.endsWith('_l') ? 1 : -1;
     const [fwd, lift] = phase(t / g.period + g.offset[leg], g.swing);
-    const k = g.stride[leg] * amp, L = g.lift * amp;
+    const k = g.stride[leg] * (g.reach ?? 1) * amp, L = g.lift * amp;
     if (leg.startsWith('front')) {
       ctrl[i] = -side * 0.30 * fwd * k;          // 어깨 yaw: 발 앞뒤
       ctrl[i + 1] = -0.40 * lift * L;            // 어깨 pitch: 위팔 들기
@@ -43,6 +69,7 @@ function legs(ctrl, t, g, amp) {
       ctrl[i + 2] = 0.35 * fwd * k + 0.40 * lift * L; // 무릎: 기둥 앞뒤 + 수직 유지
     }
   }
+  if (g.shift) shiftYaw(ctrl, t, g, amp);
 }
 // 목: yaw 진폭·주기, 끄덕임, 넣고 빼기(-0.07 = 쏙 들어감 .. 0.02)
 function neck(ctrl, t, look = 0.25, lookT = 9, extend = 0, pitch = 0) {
@@ -235,11 +262,16 @@ function control(model, data, t) {
   tortoise: {
     label: '로봇 거북이 걷기',
     code: `// 에셋 라이브러리의 "로봇 거북이"용 걷기 컨트롤러 (영상과 같은 측면순서 걸음)
-// 한 번에 다리 하나만 들고, 순서: 왼뒤 → 왼앞 → 오른뒤 → 오른앞, 한 주기 4초
-const PERIOD = 4.0, SWING = 0.25;
+// 한 번에 다리 하나만 들고, 순서: 왼뒤 → 오른앞 → 오른뒤 → 왼앞, 한 주기 4초
+// 다리를 들기 직전에 몸을 나머지 세 다리 쪽으로 옮겨(무게 옮기기) 좌우로 뒤뚱거리지 않게 합니다.
+const PERIOD = 4.0, SWING = 0.2;                // SWING: 한 다리가 공중에 있는 비율 (네 다리가 모두 디디는 틈에 무게를 옮김)
 const OFFSET = { hind_l: 0.0, front_l: 0.25, hind_r: 0.5, front_r: 0.75 };
-const FRONT_STRIDE = 0.30, FRONT_LIFT = 0.40;   // 앞다리: 어깨 yaw 진폭, 들기
-const HIND_STRIDE = 0.35, HIND_YAW = 0.15, HIND_LIFT = 0.40; // 뒷다리: 무릎(기둥) 진폭, yaw 보조, 들기
+const FRONT_STRIDE = 0.40, FRONT_LIFT = 0.40;   // 앞다리: 어깨 yaw 진폭, 들기
+const HIND_STRIDE = 0.45, HIND_YAW = 0.15, HIND_LIFT = 0.40; // 뒷다리: 무릎(기둥) 진폭, yaw 보조, 들기
+const SHIFT = 0.05, LEAD = 0.08;                // 무게 옮기기 거리(m), 다리를 들기 얼마나 전부터 옮길지(주기 비율). SHIFT = 0 이면 예전처럼 뒤뚱거림
+const MOUNT = { front_l: 30, front_r: -30, hind_l: 150, hind_r: -150 };          // 다리가 붙은 방향 (°)
+const REACH = { front_l: 0.21, front_r: 0.21, hind_l: 0.13, hind_r: 0.13 };      // yaw 축에서 발까지 수평 거리 (m)
+const FOOT_DIR = { front_l: [0.7, 0.7], front_r: [0.7, -0.7], hind_l: [-0.7, 0.7], hind_r: [-0.7, -0.7] };
 // 액추에이터 순서: 앞왼(yaw,pitch,elbow) 앞오른(…) 뒤왼(yaw,pitch,knee) 뒤오른(…) 목(yaw,pitch,extend)
 const IDX = { front_l: 0, front_r: 3, hind_l: 6, hind_r: 9 };
 
@@ -248,6 +280,14 @@ function phase(t, leg) {           // [앞뒤 -1..1, 들기 0..1]
   if (u < SWING) { const s = u / SWING; return [-Math.cos(Math.PI * s), Math.sin(Math.PI * s)]; }
   const s = (u - SWING) / (1 - SWING);
   return [1 - 2 * s, 0];
+}
+
+function bump(u) {                 // 그 다리가 공중에 있는 구간(앞뒤로 LEAD 만큼 넓힘)에서 1
+  u = (((u + LEAD) % 1) + 1) % 1;
+  const w = SWING + 2 * LEAD;
+  if (u > w) return 0;
+  const k = Math.min(u / LEAD, (w - u) / LEAD, 1);
+  return k * k * (3 - 2 * k);
 }
 
 function control(model, data, t) {
@@ -264,6 +304,13 @@ function control(model, data, t) {
     data.ctrl[i] = -side * HIND_YAW * fwd * ramp;                     // 고관절 yaw: 보조
     data.ctrl[i + 1] = -HIND_LIFT * lift * ramp;                       // 고관절 pitch: 넓적다리 들기
     data.ctrl[i + 2] = (HIND_STRIDE * fwd + HIND_LIFT * lift) * ramp;  // 무릎: 기둥 앞뒤 + 수직 유지
+  }
+  // 무게 옮기기: 공중에 뜬(뜰) 다리의 반대쪽으로 몸을 (sx, sy) 옮김 → 디딘 발을 반대로 밀도록 yaw 를 접선 방향으로 더함
+  let sx = 0, sy = 0;
+  for (const leg in FOOT_DIR) { const b = bump(t / PERIOD + OFFSET[leg]); sx -= SHIFT * FOOT_DIR[leg][0] * b; sy -= SHIFT * FOOT_DIR[leg][1] * b; }
+  for (const leg in MOUNT) {
+    const a = MOUNT[leg] * Math.PI / 180;
+    data.ctrl[IDX[leg]] += -(sx * -Math.sin(a) + sy * Math.cos(a)) / REACH[leg] * ramp;
   }
   data.ctrl[12] = 0.25 * Math.sin(2 * Math.PI * t / 9);      // 고개 두리번
   data.ctrl[13] = 0.10 * Math.sin(2 * Math.PI * t / PERIOD); // 끄덕임
@@ -301,7 +348,7 @@ function control(model, data, t) {
 const INNER = 0.3, LEFT = true;
 const CURVE = gait(LEFT ? { front_l: INNER, hind_l: INNER, front_r: 1, hind_r: 1 }
                         : { front_l: 1, hind_l: 1, front_r: INNER, hind_r: INNER },
-                   { period: 2.0, swing: 0.45, offset: TROT });
+                   { period: 2.4 });      // 한 다리씩 들고 무게를 옮기며 걸음
 function control(model, data, t) {
   if (model.nu !== 15) return;
   legs(data.ctrl, t, CURVE, Math.min(1, t / 1.5));
@@ -315,7 +362,7 @@ function control(model, data, t) {
 // 대각선 두 다리(앞왼+뒤오른, 앞오른+뒤왼)를 함께 움직이는 트롯. 측면순서 걸음보다 약 3~4배 빠릅니다.
 // PERIOD 를 줄이면 더 빨라지지만 1.4초 이하에서는 불안정해질 수 있습니다.
 const PERIOD = 2.0;
-const FAST = gait(1, { period: PERIOD, swing: 0.45, offset: TROT });
+const FAST = gait(1, { period: PERIOD, swing: 0.45, offset: TROT, lift: 0.6 });   // lift: 발 드는 높이 배율 (낮을수록 덜 흔들림)
 function control(model, data, t) {
   if (model.nu !== 15) return;
   legs(data.ctrl, t, FAST, Math.min(1, t / 1.5));
@@ -344,10 +391,10 @@ function control(model, data, t) {
 // gait: WALK, BACK, TROT_FWD, TURN_LEFT, TURN_RIGHT 또는 gait({...}, {...}) 로 직접 정의
 const PLAN = [
   { dur: 12, gait: WALK },         // 천천히 직진
-  { dur: 10, gait: TURN_LEFT },    // 왼쪽으로 약 90° 회전
+  { dur: 12, gait: TURN_LEFT },    // 왼쪽으로 약 90° 회전
   { dur: 8, gait: TROT_FWD },      // 빠르게 직진
   { dur: 6, look: 0.6, lookT: 4 }, // 멈춰서 두리번
-  { dur: 10, gait: TURN_RIGHT },   // 오른쪽으로 회전
+  { dur: 12, gait: TURN_RIGHT },   // 오른쪽으로 회전
   { dur: 6, crouch: 1 },           // 잠깐 쉬기
 ];
 let shown = '';
