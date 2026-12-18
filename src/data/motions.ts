@@ -425,15 +425,17 @@ const SWING = 0.45;   // 주기 중 한 쌍이 공중에 있는 비율 (0.5 미�
 const G = {
   proCenter: 0.44,  // 앞다리 sh_pro 중심 (연동 유효 범위 0.20..0.68 rad의 가운데)
   pro: 0.22,        // sh_pro 보폭 진폭 → 견대 yaw ×1.42, 대각 뒷다리 hip_pro ×1.7 이 따라 움직임
-  frontLift: 0.39,  // 앞다리 어깨 거상(들기)
-  hindLift: 0.37,   // 뒷다리 고관절 거상(들기)
+  frontLift: 0.30,  // 앞다리 어깨 거상(들기) — 낮게 들수록 덜 뒤뚱거림
+  hindLift: 0.30,   // 뒷다리 고관절 거상(들기)
   flexFwd: 0.45,    // 전진할 때 들면서 팔꿈치·무릎을 굽힘 (발을 높이 들어 앞으로 끌어당김)
   flexBack: 0.0,    // 후진할 때는 굽히지 않음
-  sway: 0.50,       // 몸 좌우 옮기기: 팔꿈치·무릎을 좌우 반대로 굽히는 진폭(rad)
-  swayLead: 0.10,   // 몸 옮기기 타이밍 (주기 비율) — 전진·회전
+  sway: 0.40,       // 몸 좌우 옮기기: 팔꿈치·무릎을 좌우 반대로 굽히는 진폭(rad) — 걸을 때
+  swayLead: 0.10,   // 몸 옮기기 타이밍 (주기 비율) — 전진
   swayLeadBack: -0.25, // 후진할 때의 몸 옮기기 타이밍
-  turnFront: -0.30, // 회전: 디딤 동안 앞발 좌우 밀기 (팔꿈치)
-  turnHind: 0.30,   // 회전: 디딤 동안 뒷발 좌우 밀기 (무릎), 앞발과 반대 방향
+  swayTurn: 0.30,   // 제자리에서 돌 때의 몸 옮기기 진폭 (회전 밀기와 겹치므로 작게)
+  swayLeadTurn: -0.03, // 돌 때의 몸 옮기기 타이밍 (거의 들기와 동시에)
+  turnFront: -0.40, // 회전: 디딤 동안 앞발 좌우 밀기 (팔꿈치)
+  turnHind: 0.40,   // 회전: 디딤 동안 뒷발 좌우 밀기 (무릎), 앞발과 반대 방향
   heading: 1.5,     // 직진 방향 유지 게인 (방향 오차 rad → 회전 명령)
 };
 const SMOOTH = 1.0;  // 속도·회전 명령이 바뀔 때 따라가는 시간 상수(s)
@@ -520,8 +522,11 @@ function control(model, data, t) {
   const amp = Math.max(Math.abs(v), Math.abs(turn));     // 걸음 크기 (0이면 그냥 서 있음)
   const flex = (v < 0 ? G.flexBack : G.flexFwd) * amp;   // 들 때 팔꿈치·무릎 굽힘
   const u0 = t / PERIOD;
-  const lead = v < 0 ? G.swayLeadBack : G.swayLead;
-  const sway = Math.sin(2 * Math.PI * (u0 + SWING / 2 - 0.25 - lead)) * amp * G.sway * ramp; // + = 몸을 오른쪽으로 (쌍 A를 드는 동안)
+  // 몸 옮기기: 걷기(전진·후진)와 제자리 돌기에서 알맞은 진폭·타이밍이 달라 회전 비율 rt 로 섞음
+  const rt = Math.abs(turn) / (Math.abs(v) + Math.abs(turn) + 1e-6);
+  const lead = (v < 0 ? G.swayLeadBack : G.swayLead) * (1 - rt) + G.swayLeadTurn * rt;
+  const swayAmp = G.sway * (1 - rt) + G.swayTurn * rt;
+  const sway = Math.sin(2 * Math.PI * (u0 + SWING / 2 - 0.25 - lead)) * amp * swayAmp * ramp; // + = 몸을 오른쪽으로 (쌍 A를 드는 동안)
 
   const c = STAND.slice();
   for (const [fb, fs, hb, hs, ph] of PAIRS) {
