@@ -57,6 +57,7 @@ for (const set of MOTION_SETS) {
         const steps = Math.round(SECONDS / m.opt.timestep);
         let nextTrace = 0;
         for (let s = 0; s < steps; s++) {
+          d.xfrc_applied.fill(0);   // 앱과 같음: 외력은 매 스텝 새로 씀
           f(m, d, d.time);
           mujoco.mj_step(m, d);
           if (s % 20 === 0) {

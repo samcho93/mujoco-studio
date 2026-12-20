@@ -125,6 +125,7 @@ export class SimView {
 
   private doStep() {
     const m = this.model!, d = this.data!;
+    (d.xfrc_applied as Float64Array).fill(0);      // 외력은 매 스텝 새로: 스크립트가 쓴 힘 + 마우스로 끄는 힘
     for (const f of this.beforeStep) f(m, d);
     this.applyPerturb();
     mj().mj_step(m, d);
@@ -236,7 +237,6 @@ export class SimView {
   private applyPerturb() {
     const d = this.data!, m = this.model!;
     const xf: Float64Array = d.xfrc_applied;
-    xf.fill(0);
     const ps = this.perturbState;
     if (!ps) return;
     const p = this.grabWorld()!;
@@ -253,8 +253,8 @@ export class SimView {
     const com = new THREE.Vector3(d.xipos[b * 3], d.xipos[b * 3 + 1], d.xipos[b * 3 + 2]);
     const r = p.clone().sub(com);
     const T = r.clone().cross(F);
-    xf[b * 6] = F.x; xf[b * 6 + 1] = F.y; xf[b * 6 + 2] = F.z;
-    xf[b * 6 + 3] = T.x; xf[b * 6 + 4] = T.y; xf[b * 6 + 5] = T.z;
+    xf[b * 6] += F.x; xf[b * 6 + 1] += F.y; xf[b * 6 + 2] += F.z;
+    xf[b * 6 + 3] += T.x; xf[b * 6 + 4] += T.y; xf[b * 6 + 5] += T.z;
   }
 
   private installMouse() {

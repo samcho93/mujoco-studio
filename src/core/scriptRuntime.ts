@@ -171,10 +171,10 @@ function syntaxLine(code: string): number | undefined {
 function withLine(e: any): Error {
   if (!(e instanceof Error)) return new Error(String(e));
   if ((e as any).line || e instanceof SyntaxError) return e;   // 문법 오류의 스택에는 본문 줄 번호가 없음 → syntaxLine 사용
-  // new Function 안의 줄 번호: "<anonymous>:L:C" — 앞에 붙인 2줄(함수 머리 + "use strict")을 뺀다
+  // new Function 안의 줄 번호: "<anonymous>:L:C" — 앞에 붙인 3줄(함수 머리 2줄 + "use strict")을 뺀다
   const m = /<anonymous>:(\d+):(\d+)/.exec(e.stack || '');
   if (m) {
-    const line = +m[1] - 2;
+    const line = +m[1] - 3;
     if (line > 0) { const ne = new Error(`${e.message} (${line}번째 줄)`); (ne as any).line = line; return ne; }
   }
   return e;
