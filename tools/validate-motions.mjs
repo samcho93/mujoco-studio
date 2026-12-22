@@ -34,10 +34,21 @@ for (const set of MOTION_SETS) {
     if (ONLY.length && !ONLY.includes(id)) continue;
     const a = BUILTIN_ASSETS.find((x) => x.id === id);
     if (!a) { console.log(`!! unknown asset ${id}`); fails++; continue; }
-    if (a.hosted) { console.log(`-- ${id}: hosted (skip)`); continue; }
+    // 호스팅 에셋: public/<dir> 의 파일을 WASM 가상 파일시스템에 복사해 두고 경로로 연다
+    let hostedPath = '';
+    if (a.hosted) {
+      const src = path.join(root, 'public', a.hosted.dir), dst = '/h/' + id;
+      if (!mujoco.FS.analyzePath(dst).exists) {
+        if (!mujoco.FS.analyzePath('/h').exists) mujoco.FS.mkdir('/h');
+        mujoco.FS.mkdir(dst);
+        const copy = (p, q) => { for (const e of fs.readdirSync(p, { withFileTypes: true })) { const pp = path.join(p, e.name), qq = q + '/' + e.name; if (e.isDirectory()) { mujoco.FS.mkdir(qq); copy(pp, qq); } else if (/\.(xml|obj|stl|msh|skn|png|hf|bin)$/i.test(e.name)) mujoco.FS.writeFile(qq, fs.readFileSync(pp)); } };
+        copy(src, dst);
+      }
+      hostedPath = dst + '/' + a.hosted.main;
+    }
     for (const mo of set.motions) {
       if (MOTION && mo.id !== MOTION) continue;
-      const m = mujoco.MjModel.from_xml_string(a.xml);
+      const m = hostedPath ? mujoco.MjModel.from_xml_path(hostedPath) : mujoco.MjModel.from_xml_string(a.xml);
       const d = new mujoco.MjData(m);
       if (m.nkey) mujoco.mj_resetDataKeyframe(m, d, 0);
       mujoco.mj_forward(m, d);

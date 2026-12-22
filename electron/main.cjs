@@ -76,7 +76,8 @@ function createWindow() {
           btn?.click(); await sleep(6000);
           motion += ' / ' + (document.querySelector('.motion-log')?.textContent || '');
         }
-        return { motion, title: document.title, status: document.querySelector('.sim-status')?.textContent || '', canvas: !!document.querySelector('canvas'), ver: document.body.textContent.match(/MuJoCo [0-9.]+ \\(WASM\\)/)?.[0] || '' };
+        const ai = await fetch('http://127.0.0.1:47321/status').then((r) => r.json()).then((j) => (j.ok ? 'connected' : 'bridge without claude'), (e) => 'no bridge (' + e.message + ')');   // AI 연결 다리(있으면)
+        return { ai, motion, title: document.title, status: document.querySelector('.sim-status')?.textContent || '', canvas: !!document.querySelector('canvas'), ver: document.body.textContent.match(/MuJoCo [0-9.]+ \\(WASM\\)/)?.[0] || '' };
       })()`);
       if (process.env.MJS_SMOKE.endsWith('.png')) fs.writeFileSync(process.env.MJS_SMOKE, (await win.webContents.capturePage()).toPNG());
       console.log('SMOKE', JSON.stringify({ ...r, errors }));

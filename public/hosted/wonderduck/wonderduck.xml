@@ -1,0 +1,367 @@
+<mujoco model="wonderduck">
+  <compiler angle="radian" meshdir="assets" inertiafromgeom="false" />
+  <option timestep="0.005" integrator="implicitfast" iterations="30" />
+  <asset>
+    <material name="body_yellow" rgba="1 0.819608 0 1" />
+    <material name="body_deep_blue" rgba="0.0627451 0.211765 0.407843 1" />
+    <material name="body_black" specular="0.3" shininess="0.2" rgba="0.055 0.06 0.065 1" />
+    <material name="display_body_yellow" rgba="1 0.819608 0 1" />
+    <material name="display_body_deep_blue" rgba="0.0627451 0.211765 0.407843 1" />
+    <material name="display_body_black" specular="0.3" shininess="0.2" rgba="0.055 0.06 0.065 1" />
+    <mesh name="c_left_hip_support" content_type="model/stl" file="c_left_hip_support.stl" />
+    <mesh name="c_left_shin_support" content_type="model/stl" file="c_left_shin_support.stl" />
+    <mesh name="c_right_hip_support" content_type="model/stl" file="c_right_hip_support.stl" />
+    <mesh name="c_right_shin_support" content_type="model/stl" file="c_right_shin_support.stl" />
+    <mesh name="c_left_foot_upper" content_type="model/stl" file="c_left_foot_upper.stl" />
+    <mesh name="c_right_full_foot_upper" content_type="model/stl" file="c_right_full_foot_upper.stl" />
+    <mesh name="c_right_full_foot_plate" content_type="model/stl" file="c_right_full_foot_plate.stl" />
+    <mesh name="c_left_foot_plate" content_type="model/stl" file="c_left_foot_plate.stl" />
+    <mesh name="c_right_foot_plate" content_type="model/stl" file="c_right_foot_plate.stl" />
+    <mesh name="c_battery_cell" content_type="model/stl" file="c_battery_cell.stl" />
+    <mesh name="c_board_mount" content_type="model/stl" file="c_board_mount.stl" />
+    <mesh name="c_power_board" content_type="model/stl" file="c_power_board.stl" />
+    <mesh name="v_mouth_2" content_type="model/stl" file="v_mouth_2.stl" />
+    <mesh name="c_trunk_base__01" content_type="model/stl" file="c_trunk_base__01.stl" />
+    <mesh name="c_trunk_base__02" content_type="model/stl" file="c_trunk_base__02.stl" />
+    <mesh name="c_trunk_base__03" content_type="model/stl" file="c_trunk_base__03.stl" />
+    <mesh name="c_trunk_base__04" content_type="model/stl" file="c_trunk_base__04.stl" />
+    <mesh name="c_trunk_base__05" content_type="model/stl" file="c_trunk_base__05.stl" />
+    <mesh name="c_trunk_base__06" content_type="model/stl" file="c_trunk_base__06.stl" />
+    <mesh name="c_trunk_base__07" content_type="model/stl" file="c_trunk_base__07.stl" />
+    <mesh name="c_left_hip_yaw__01" content_type="model/stl" file="c_left_hip_yaw__01.stl" />
+    <mesh name="c_left_hip_yaw__02" content_type="model/stl" file="c_left_hip_yaw__02.stl" />
+    <mesh name="c_left_hip_roll__01" content_type="model/stl" file="c_left_hip_roll__01.stl" />
+    <mesh name="c_left_hip_roll__02" content_type="model/stl" file="c_left_hip_roll__02.stl" />
+    <mesh name="c_left_hip_pitch__01" content_type="model/stl" file="c_left_hip_pitch__01.stl" />
+    <mesh name="c_left_hip_pitch__02" content_type="model/stl" file="c_left_hip_pitch__02.stl" />
+    <mesh name="c_left_hip_pitch__03" content_type="model/stl" file="c_left_hip_pitch__03.stl" />
+    <mesh name="c_left_hip_pitch__04" content_type="model/stl" file="c_left_hip_pitch__04.stl" />
+    <mesh name="c_left_hip_pitch__05" content_type="model/stl" file="c_left_hip_pitch__05.stl" />
+    <mesh name="c_left_knee__01" content_type="model/stl" file="c_left_knee__01.stl" />
+    <mesh name="c_left_knee__02" content_type="model/stl" file="c_left_knee__02.stl" />
+    <mesh name="c_left_knee__03" content_type="model/stl" file="c_left_knee__03.stl" />
+    <mesh name="c_left_ankle__01" content_type="model/stl" file="c_left_ankle__01.stl" />
+    <mesh name="c_left_ankle__02" content_type="model/stl" file="c_left_ankle__02.stl" />
+    <mesh name="c_right_hip_yaw__01" content_type="model/stl" file="c_right_hip_yaw__01.stl" />
+    <mesh name="c_right_hip_yaw__02" content_type="model/stl" file="c_right_hip_yaw__02.stl" />
+    <mesh name="c_right_hip_roll__01" content_type="model/stl" file="c_right_hip_roll__01.stl" />
+    <mesh name="c_right_hip_roll__02" content_type="model/stl" file="c_right_hip_roll__02.stl" />
+    <mesh name="c_right_hip_pitch__01" content_type="model/stl" file="c_right_hip_pitch__01.stl" />
+    <mesh name="c_right_hip_pitch__02" content_type="model/stl" file="c_right_hip_pitch__02.stl" />
+    <mesh name="c_right_hip_pitch__03" content_type="model/stl" file="c_right_hip_pitch__03.stl" />
+    <mesh name="c_right_hip_pitch__04" content_type="model/stl" file="c_right_hip_pitch__04.stl" />
+    <mesh name="c_right_hip_pitch__05" content_type="model/stl" file="c_right_hip_pitch__05.stl" />
+    <mesh name="c_right_knee__01" content_type="model/stl" file="c_right_knee__01.stl" />
+    <mesh name="c_right_knee__02" content_type="model/stl" file="c_right_knee__02.stl" />
+    <mesh name="c_right_knee__03" content_type="model/stl" file="c_right_knee__03.stl" />
+    <mesh name="c_right_ankle__01" content_type="model/stl" file="c_right_ankle__01.stl" />
+    <mesh name="c_right_ankle__02" content_type="model/stl" file="c_right_ankle__02.stl" />
+    <mesh name="c_head_pitch__01" content_type="model/stl" file="c_head_pitch__01.stl" />
+    <mesh name="c_head_pitch__02" content_type="model/stl" file="c_head_pitch__02.stl" />
+    <mesh name="c_head_pitch__03" content_type="model/stl" file="c_head_pitch__03.stl" />
+    <mesh name="c_neck_pitch__01" content_type="model/stl" file="c_neck_pitch__01.stl" />
+    <mesh name="c_head_roll__01" content_type="model/stl" file="c_head_roll__01.stl" />
+    <mesh name="c_head_roll__02" content_type="model/stl" file="c_head_roll__02.stl" />
+    <mesh name="c_head_roll__03" content_type="model/stl" file="c_head_roll__03.stl" />
+    <mesh name="c_head_roll__04" content_type="model/stl" file="c_head_roll__04.stl" />
+    <mesh name="c_mouth__01" content_type="model/stl" file="c_mouth__01.stl" />
+    <mesh name="p_trunk_base_01" content_type="model/stl" file="p_trunk_base_01.stl" />
+    <mesh name="p_trunk_base_02" content_type="model/stl" file="p_trunk_base_02.stl" />
+    <mesh name="p_trunk_base_03" content_type="model/stl" file="p_trunk_base_03.stl" />
+    <mesh name="p_trunk_base_04" content_type="model/stl" file="p_trunk_base_04.stl" />
+    <mesh name="p_trunk_base_05" content_type="model/stl" file="p_trunk_base_05.stl" />
+    <mesh name="p_trunk_base_06" content_type="model/stl" file="p_trunk_base_06.stl" />
+    <mesh name="p_trunk_base_07" content_type="model/stl" file="p_trunk_base_07.stl" />
+    <mesh name="p_trunk_base_08" content_type="model/stl" file="p_trunk_base_08.stl" />
+    <mesh name="p_trunk_base_09" content_type="model/stl" file="p_trunk_base_09.stl" />
+    <mesh name="p_trunk_base_10" content_type="model/stl" file="p_trunk_base_10.stl" />
+    <mesh name="p_trunk_base_11" content_type="model/stl" file="p_trunk_base_11.stl" />
+    <mesh name="p_left_hip_yaw_01" content_type="model/stl" file="p_left_hip_yaw_01.stl" />
+    <mesh name="p_left_hip_yaw_02" content_type="model/stl" file="p_left_hip_yaw_02.stl" />
+    <mesh name="p_left_hip_yaw_03" content_type="model/stl" file="p_left_hip_yaw_03.stl" />
+    <mesh name="p_left_hip_yaw_04" content_type="model/stl" file="p_left_hip_yaw_04.stl" />
+    <mesh name="p_left_hip_roll_01" content_type="model/stl" file="p_left_hip_roll_01.stl" />
+    <mesh name="p_left_hip_roll_02" content_type="model/stl" file="p_left_hip_roll_02.stl" />
+    <mesh name="p_left_hip_pitch_01" content_type="model/stl" file="p_left_hip_pitch_01.stl" />
+    <mesh name="p_left_hip_pitch_02" content_type="model/stl" file="p_left_hip_pitch_02.stl" />
+    <mesh name="p_left_hip_pitch_03" content_type="model/stl" file="p_left_hip_pitch_03.stl" />
+    <mesh name="p_left_hip_pitch_04" content_type="model/stl" file="p_left_hip_pitch_04.stl" />
+    <mesh name="p_left_hip_pitch_05" content_type="model/stl" file="p_left_hip_pitch_05.stl" />
+    <mesh name="p_left_knee_01" content_type="model/stl" file="p_left_knee_01.stl" />
+    <mesh name="p_left_knee_02" content_type="model/stl" file="p_left_knee_02.stl" />
+    <mesh name="p_left_knee_03" content_type="model/stl" file="p_left_knee_03.stl" />
+    <mesh name="p_left_ankle_01" content_type="model/stl" file="p_left_ankle_01.stl" />
+    <mesh name="p_left_ankle_02" content_type="model/stl" file="p_left_ankle_02.stl" />
+    <mesh name="p_right_hip_yaw_01" content_type="model/stl" file="p_right_hip_yaw_01.stl" />
+    <mesh name="p_right_hip_yaw_02" content_type="model/stl" file="p_right_hip_yaw_02.stl" />
+    <mesh name="p_right_hip_yaw_03" content_type="model/stl" file="p_right_hip_yaw_03.stl" />
+    <mesh name="p_right_hip_yaw_04" content_type="model/stl" file="p_right_hip_yaw_04.stl" />
+    <mesh name="p_right_hip_roll_01" content_type="model/stl" file="p_right_hip_roll_01.stl" />
+    <mesh name="p_right_hip_roll_02" content_type="model/stl" file="p_right_hip_roll_02.stl" />
+    <mesh name="p_right_hip_pitch_01" content_type="model/stl" file="p_right_hip_pitch_01.stl" />
+    <mesh name="p_right_hip_pitch_02" content_type="model/stl" file="p_right_hip_pitch_02.stl" />
+    <mesh name="p_right_hip_pitch_03" content_type="model/stl" file="p_right_hip_pitch_03.stl" />
+    <mesh name="p_right_hip_pitch_04" content_type="model/stl" file="p_right_hip_pitch_04.stl" />
+    <mesh name="p_right_hip_pitch_05" content_type="model/stl" file="p_right_hip_pitch_05.stl" />
+    <mesh name="p_right_knee_01" content_type="model/stl" file="p_right_knee_01.stl" />
+    <mesh name="p_right_knee_02" content_type="model/stl" file="p_right_knee_02.stl" />
+    <mesh name="p_right_knee_03" content_type="model/stl" file="p_right_knee_03.stl" />
+    <mesh name="p_right_ankle_01" content_type="model/stl" file="p_right_ankle_01.stl" />
+    <mesh name="p_right_ankle_02" content_type="model/stl" file="p_right_ankle_02.stl" />
+    <mesh name="p_head_pitch_01" content_type="model/stl" file="p_head_pitch_01.stl" />
+    <mesh name="p_head_pitch_02" content_type="model/stl" file="p_head_pitch_02.stl" />
+    <mesh name="p_head_pitch_03" content_type="model/stl" file="p_head_pitch_03.stl" />
+    <mesh name="p_neck_pitch_01" content_type="model/stl" file="p_neck_pitch_01.stl" />
+    <mesh name="p_neck_pitch_02" content_type="model/stl" file="p_neck_pitch_02.stl" />
+    <mesh name="p_neck_pitch_03" content_type="model/stl" file="p_neck_pitch_03.stl" />
+    <mesh name="p_head_yaw_01" content_type="model/stl" file="p_head_yaw_01.stl" />
+    <mesh name="p_head_yaw_02" content_type="model/stl" file="p_head_yaw_02.stl" />
+    <mesh name="p_head_yaw_03" content_type="model/stl" file="p_head_yaw_03.stl" />
+    <mesh name="p_head_yaw_04" content_type="model/stl" file="p_head_yaw_04.stl" />
+    <mesh name="p_head_roll_01" content_type="model/stl" file="p_head_roll_01.stl" />
+    <mesh name="p_head_roll_02" content_type="model/stl" file="p_head_roll_02.stl" />
+    <mesh name="p_head_roll_03" content_type="model/stl" file="p_head_roll_03.stl" />
+    <mesh name="p_head_roll_04" content_type="model/stl" file="p_head_roll_04.stl" />
+    <mesh name="p_head_roll_05" content_type="model/stl" file="p_head_roll_05.stl" />
+    <mesh name="p_head_roll_06" content_type="model/stl" file="p_head_roll_06.stl" />
+    <mesh name="p_head_roll_07" content_type="model/stl" file="p_head_roll_07.stl" />
+    <mesh name="p_head_roll_08" content_type="model/stl" file="p_head_roll_08.stl" />
+    <mesh name="p_head_roll_09" content_type="model/stl" file="p_head_roll_09.stl" />
+    <mesh name="p_head_roll_10" content_type="model/stl" file="p_head_roll_10.stl" />
+    <mesh name="p_head_roll_11" content_type="model/stl" file="p_head_roll_11.stl" />
+    <mesh name="p_head_roll_12" content_type="model/stl" file="p_head_roll_12.stl" />
+    <mesh name="p_mouth_01" content_type="model/stl" file="p_mouth_01.stl" />
+    <mesh name="p_mouth_02" content_type="model/stl" file="p_mouth_02.stl" />
+  </asset>
+  <worldbody>
+    <body name="trunk_base" pos="0 0 0.111848">
+      <inertial pos="-0.00857828 3.01431e-05 0.0207239" quat="0.598066 0.605444 -0.369365 0.373262" mass="0.0763" diaginertia="5.72356e-05 4.2051e-05 3.44762e-05" />
+      <joint name="trunk_base_freejoint" type="free" />
+      <geom name="trunk_base_full_0_servo_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_trunk_base__01" />
+      <geom name="trunk_base_full_1_servo_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_trunk_base__02" />
+      <geom name="battery_cell_self_collision" quat="1 0 0 0" type="mesh" contype="2" conaffinity="2" group="3" density="0" mesh="c_battery_cell" />
+      <geom name="board_mount_self_collision" type="mesh" contype="2" conaffinity="2" group="3" density="0" mesh="c_board_mount" />
+      <geom name="power_board_self_collision" quat="1 0 0 0" type="mesh" contype="2" conaffinity="2" group="3" density="0" mesh="c_power_board" />
+      <geom name="trunk_base_self_collision_0" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_trunk_base__03" />
+      <geom name="trunk_base_self_collision_1" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_trunk_base__04" />
+      <geom name="trunk_base_self_collision_2" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_trunk_base__05" />
+      <geom name="trunk_base_ground_collision" type="mesh" contype="0" conaffinity="0" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_trunk_base__06" />
+      <geom name="trunk_base_self_collision_3" pos="3.25261e-17 1.92446e-18 -2.32453e-16" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_trunk_base__07" />
+      <geom name="visual_p_trunk_base_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_yellow" mesh="p_trunk_base_01" />
+      <geom name="visual_p_trunk_base_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_deep_blue" mesh="p_trunk_base_02" />
+      <geom name="visual_p_trunk_base_03" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_deep_blue" mesh="p_trunk_base_03" />
+      <geom name="visual_p_trunk_base_04" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_trunk_base_04" />
+      <geom name="visual_p_trunk_base_05" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_trunk_base_05" />
+      <geom name="visual_p_trunk_base_06" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_trunk_base_06" />
+      <geom name="visual_p_trunk_base_07" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_trunk_base_07" />
+      <geom name="visual_p_trunk_base_08" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_trunk_base_08" />
+      <geom name="visual_p_trunk_base_09" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_trunk_base_09" />
+      <geom name="visual_p_trunk_base_10" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_trunk_base_10" />
+      <geom name="visual_p_trunk_base_11" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_trunk_base_11" />
+      <body name="imu" pos="-0.0342743 1.92805e-06 -0.00312723" quat="0.707107 0 -0.707107 0">
+        <site name="imu" size="0.002" group="3" />
+      </body>
+      <body name="rear_module" pos="-0.0455853 0.000232206 0.00131214">
+        <inertial pos="-0.000198845 5.53198e-05 -1.09387e-05" quat="0.999069 -0.0030579 0.0404025 -0.0147993" mass="0.1309" diaginertia="7.03996e-05 6.14403e-05 2.67424e-05" />
+      </body>
+      <body name="left_hip_yaw" pos="0 0.0175025 -0.0005">
+        <inertial pos="-8.87185e-05 3.07073e-08 -0.0140471" quat="0.701184 0.0913428 0.0913399 0.701181" mass="0.02757" diaginertia="3.86865e-06 2.66598e-06 2.4006e-06" />
+        <joint name="left_hip_yaw" range="-0.453786 0.523599" armature="0.000631169" axis="0 0 -1" limited="true" frictionloss="0.01" damping="0.02" />
+        <geom name="left_hip_yaw_full_0_servo_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_hip_yaw__01" />
+        <geom name="left_hip_yaw_full_1_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_hip_yaw__02" />
+        <geom name="visual_p_left_hip_yaw_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_hip_yaw_01" />
+        <geom name="visual_p_left_hip_yaw_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_hip_yaw_02" />
+        <geom name="visual_p_left_hip_yaw_03" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_hip_yaw_03" />
+        <geom name="visual_p_left_hip_yaw_04" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_hip_yaw_04" />
+        <body name="left_hip_roll" pos="0.000162453 0 -0.0118174">
+          <inertial pos="0.00521456 0.0196453 -1.36968e-06" quat="-0.235104 0.666898 0.235152 0.666841" mass="0.0096" diaginertia="4.02915e-06 2.78654e-06 1.75956e-06" />
+          <joint name="left_hip_roll" range="-0.698132 0.453786" armature="0.000631169" axis="1 0 0" limited="true" frictionloss="0.01" damping="0.02" />
+          <geom name="left_hip_roll_ground_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_hip_support" />
+          <geom name="left_hip_roll_full_1_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_hip_roll__02" />
+          <geom name="visual_p_left_hip_roll_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_hip_roll_01" />
+          <geom name="visual_p_left_hip_roll_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_hip_roll_02" />
+          <body name="left_hip_pitch" pos="0 0.0375376 0">
+            <inertial pos="-0.021918 0.00303771 -0.00685074" quat="-0.0283131 0.525393 -0.0175306 0.850208" mass="0.05732" diaginertia="2.41167e-05 2.0859e-05 9.99692e-06" />
+            <joint name="left_hip_pitch" range="-1.91986 0.750492" armature="0.000631169" axis="0 1 0" limited="true" frictionloss="0.01" damping="0.02" />
+            <geom name="left_hip_pitch_full_0_servo_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_hip_pitch__01" />
+            <geom name="left_hip_pitch_full_1_servo_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_hip_pitch__02" />
+            <geom name="left_hip_pitch_full_2_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_hip_pitch__03" />
+            <geom name="left_hip_pitch_full_3_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_hip_pitch__04" />
+            <geom name="left_hip_pitch_full_4_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_hip_pitch__05" />
+            <geom name="visual_p_left_hip_pitch_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_hip_pitch_01" />
+            <geom name="visual_p_left_hip_pitch_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_hip_pitch_02" />
+            <geom name="visual_p_left_hip_pitch_03" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_hip_pitch_03" />
+            <geom name="visual_p_left_hip_pitch_04" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_hip_pitch_04" />
+            <geom name="visual_p_left_hip_pitch_05" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_deep_blue" mesh="p_left_hip_pitch_05" />
+            <body name="left_knee" pos="-0.0357829 0.00281 -0.0220044">
+              <inertial pos="-2.82572e-08 -0.00710458 -0.0308163" quat="0.982677 -0.185325 3.20635e-07 1.81557e-06" mass="0.02954" diaginertia="5.95021e-06 4.38626e-06 3.36162e-06" />
+              <joint name="left_knee" range="-1.22173 1.29154" armature="0.000631169" axis="0 -1 0" limited="true" frictionloss="0.01" damping="0.02" />
+              <geom name="left_knee_full_0_servo_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_knee__01" />
+              <geom name="left_knee_full_1_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_knee__02" />
+              <geom name="left_knee_self_collision_0" quat="1 0 0 0" type="mesh" contype="2" conaffinity="2" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_shin_support" />
+              <geom name="visual_p_left_knee_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_knee_01" />
+              <geom name="visual_p_left_knee_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_knee_02" />
+              <geom name="visual_p_left_knee_03" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_knee_03" />
+              <body name="left_ankle" pos="0 -0.00801006 -0.042">
+                <inertial pos="0.00624115 -0.000727624 -0.0143207" quat="0.0677817 0.721973 -0.0892025 0.682791" mass="0.0212" diaginertia="9.80183e-06 5.82785e-06 5.66823e-06" />
+                <joint name="left_ankle" range="-1.44862 1.22173" armature="0.000631169" axis="0 1 0" limited="true" frictionloss="0.01" damping="0.02" />
+                <geom name="left_ankle_full_1_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_ankle__02" />
+                <geom name="left_foot_upper_collision" quat="1 0 0 0" type="mesh" conaffinity="3" group="3" density="0" mesh="c_left_foot_upper" friction="1.0 0.02 0.001" />
+                <geom name="visual_p_left_ankle_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_yellow" mesh="p_left_ankle_01" />
+                <geom name="visual_p_left_ankle_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_left_ankle_02" />
+                <body name="left_foot" pos="0 0 -0.0239267" quat="0.999107 0.0422578 0 0">
+                  <geom name="left_foot_collision" pos="0 0.00202038 0.0238413" quat="0.999107 -0.0422578 0 0" type="mesh" conaffinity="3" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_left_foot_plate" friction="1.0 0.02 0.001" />
+                  <site name="left_foot" size="0.002" group="3" />
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="head_pitch" pos="0.0199893 0 0.0396666">
+        <inertial pos="0.000234514 -0.000117917 0.0249564" quat="1 3.21281e-08 4.96809e-07 0.000593313" mass="0.04418" diaginertia="2.04627e-05 1.80736e-05 3.90836e-06" />
+        <joint name="neck_pitch" range="-2.26893 0.959931" armature="0.000631169" axis="0 -1 0" limited="true" frictionloss="0.01" damping="0.02" />
+        <geom name="head_pitch_full_0_servo_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_head_pitch__01" />
+        <geom name="head_pitch_full_1_servo_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_head_pitch__02" />
+        <geom name="head_pitch_full_2_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_head_pitch__03" />
+        <geom name="visual_p_head_pitch_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_pitch_01" />
+        <geom name="visual_p_head_pitch_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_pitch_02" />
+        <geom name="visual_p_head_pitch_03" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_pitch_03" />
+        <body name="neck_pitch" pos="0 0 0.0499933">
+          <inertial pos="-8.09419e-06 -0.000380935 0.0135978" quat="0.499992 0.500008 -0.500008 0.499992" mass="0.0062" diaginertia="8.09614e-07 7.55417e-07 3.57383e-07" />
+          <joint name="head_pitch" range="-1.5708 1.44862" armature="0.000631169" axis="0 1 0" limited="true" frictionloss="0.01" damping="0.02" />
+          <geom name="neck_pitch_full_0_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_neck_pitch__01" />
+          <geom name="visual_p_neck_pitch_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_neck_pitch_01" />
+          <geom name="visual_p_neck_pitch_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_neck_pitch_02" />
+          <geom name="visual_p_neck_pitch_03" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_neck_pitch_03" />
+          <body name="head_yaw" pos="0 0 0.0175811">
+            <inertial pos="0.000615627 -0.00582899 0.0156107" quat="0.569658 0.122583 -0.0488969 0.811216" mass="0.0271" diaginertia="3.47334e-06 3.3348e-06 2.44318e-06" />
+            <joint name="head_yaw" range="-2.0944 2.0944" armature="0.000631169" limited="true" frictionloss="0.01" damping="0.02" />
+            <geom name="visual_p_head_yaw_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_yaw_01" />
+            <geom name="visual_p_head_yaw_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_yellow" mesh="p_head_yaw_02" />
+            <geom name="visual_p_head_yaw_03" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_yaw_03" />
+            <geom name="visual_p_head_yaw_04" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_yaw_04" />
+            <body name="head_roll" pos="0 0 0.0159171">
+              <inertial pos="0.010626 0.000487205 0.0196869" quat="0.0490993 0.647035 0.0347386 0.760085" mass="0.1929" diaginertia="0.000317651 0.000286672 0.000163823" />
+              <joint name="head_roll" range="-0.296706 0.296706" armature="0.000631169" axis="-1 0 0" limited="true" frictionloss="0.01" damping="0.02" />
+              <geom name="head_roll_full_tof_collision" pos="-3.1225e-16 2.6563e-18 -2.63678e-16" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_head_roll__01" />
+              <geom name="head_bottom_ground_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_head_roll__02" />
+              <geom name="head_roll_ground_collision" pos="-2.63678e-16 -1.14925e-17 -3.05311e-16" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_head_roll__03" />
+              <geom name="head_roll_full_face_collision" pos="-2.35922e-16 5.85469e-18 -5.0307e-17" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_head_roll__04" />
+              <geom name="visual_p_head_roll_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_roll_01" />
+              <geom name="visual_p_head_roll_02" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_roll_02" />
+              <geom name="visual_p_head_roll_03" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_roll_03" />
+              <geom name="visual_p_head_roll_04" pos="-2.91434e-16 2.00577e-18 -2.42861e-16" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_yellow" mesh="p_head_roll_04" />
+              <geom name="visual_p_head_roll_05" pos="-1.2837e-16 1.32273e-17 -2.81025e-16" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_deep_blue" mesh="p_head_roll_05" />
+              <geom name="visual_p_head_roll_06" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_yellow" mesh="p_head_roll_06" />
+              <geom name="visual_p_head_roll_07" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_roll_07" />
+              <geom name="visual_p_head_roll_08" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_roll_08" />
+              <geom name="visual_p_head_roll_09" pos="1.6263e-19 2.63678e-16 -2.71051e-19" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_roll_09" />
+              <geom name="visual_p_head_roll_10" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_roll_10" />
+              <geom name="visual_p_head_roll_11" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_roll_11" />
+              <geom name="visual_p_head_roll_12" pos="-1.21431e-16 3.14419e-18 -2.84495e-16" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_head_roll_12" />
+              <site name="mouth_tip" size="0.002" pos="0.063395 -0.000454372 -0.0106861" group="3" />
+              <body name="mouth" pos="-1e-09 -8.8743e-05 0.000187899">
+                <inertial pos="0.0313784 0.00288623 -0.0105795" quat="0.484947 0.633037 -0.369275 0.477207" mass="0.0123" diaginertia="1.77307e-05 1.17809e-05 6.44419e-06" />
+                <geom name="mouth_visual_0" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="5" rgba="0 0 0 0" density="0" material="body_yellow" mesh="v_mouth_2" />
+                <geom name="mouth_ground_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_mouth__01" />
+                <geom name="visual_p_mouth_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_yellow" mesh="p_mouth_01" />
+                <geom name="visual_p_mouth_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_mouth_02" />
+              </body>
+              <body name="camera" pos="0.0605025 -8.87426e-05 0.0125754">
+                <site name="head_camera" size="0.002" quat="0.999529 0 0.0306748 0" group="3" />
+                <camera name="head_camera" quat="0 0 0 1" fovy="62" />
+              </body>
+              <body name="tof" pos="0.0595681 -0.000466956 0.0481418">
+                <site name="tof" size="0.002" quat="0.999529 0 0.0306748 0" group="3" />
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="right_hip_yaw" pos="0 -0.0174975 -0.0005">
+        <inertial pos="-8.87185e-05 -2.97219e-08 -0.0140471" quat="0.701181 0.0913399 0.0913428 0.701184" mass="0.02757" diaginertia="3.86865e-06 2.66598e-06 2.4006e-06" />
+        <joint name="right_hip_yaw" range="-0.523599 0.349066" armature="0.000631169" axis="0 0 -1" limited="true" frictionloss="0.01" damping="0.02" />
+        <geom name="right_hip_yaw_full_0_servo_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_hip_yaw__01" />
+        <geom name="right_hip_yaw_full_1_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_hip_yaw__02" />
+        <geom name="visual_p_right_hip_yaw_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_hip_yaw_01" />
+        <geom name="visual_p_right_hip_yaw_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_hip_yaw_02" />
+        <geom name="visual_p_right_hip_yaw_03" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_hip_yaw_03" />
+        <geom name="visual_p_right_hip_yaw_04" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_hip_yaw_04" />
+        <body name="right_hip_roll" pos="0.000162453 0 -0.0118174">
+          <inertial pos="0.00521456 -0.0196453 -1.36805e-06" quat="0.235104 0.666898 -0.235152 0.666841" mass="0.0096" diaginertia="4.02915e-06 2.78654e-06 1.75956e-06" />
+          <joint name="right_hip_roll" range="-0.453786 0.698132" armature="0.000631169" axis="1 0 0" limited="true" frictionloss="0.01" damping="0.02" />
+          <geom name="right_hip_roll_ground_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_hip_support" />
+          <geom name="right_hip_roll_full_1_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_hip_roll__02" />
+          <geom name="visual_p_right_hip_roll_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_hip_roll_01" />
+          <geom name="visual_p_right_hip_roll_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_hip_roll_02" />
+          <body name="right_hip_pitch" pos="0 -0.0375376 0">
+            <inertial pos="-0.021918 -0.00304595 -0.00685074" quat="0.0285266 0.525388 0.0177035 0.8502" mass="0.05732" diaginertia="2.41288e-05 2.08587e-05 1.00087e-05" />
+            <joint name="right_hip_pitch" range="-0.750492 1.91986" armature="0.000631169" axis="0 -1 0" limited="true" frictionloss="0.01" damping="0.02" />
+            <geom name="right_hip_pitch_full_0_servo_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_hip_pitch__01" />
+            <geom name="right_hip_pitch_full_1_servo_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_hip_pitch__02" />
+            <geom name="right_hip_pitch_full_2_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_hip_pitch__03" />
+            <geom name="right_hip_pitch_full_3_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_hip_pitch__04" />
+            <geom name="right_hip_pitch_full_4_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_hip_pitch__05" />
+            <geom name="visual_p_right_hip_pitch_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_hip_pitch_01" />
+            <geom name="visual_p_right_hip_pitch_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_hip_pitch_02" />
+            <geom name="visual_p_right_hip_pitch_03" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_hip_pitch_03" />
+            <geom name="visual_p_right_hip_pitch_04" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_hip_pitch_04" />
+            <geom name="visual_p_right_hip_pitch_05" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_deep_blue" mesh="p_right_hip_pitch_05" />
+            <body name="right_knee" pos="-0.0357829 -0.00281 -0.0220044">
+              <inertial pos="-2.82572e-08 0.00710458 -0.0308163" quat="0.982677 0.185325 3.20635e-07 -1.81557e-06" mass="0.02954" diaginertia="5.95021e-06 4.38626e-06 3.36162e-06" />
+              <joint name="right_knee" range="-1.29154 1.22173" armature="0.000631169" axis="0 1 0" limited="true" frictionloss="0.01" damping="0.02" />
+              <geom name="right_knee_full_0_servo_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_knee__01" />
+              <geom name="right_knee_full_1_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_knee__02" />
+              <geom name="right_knee_self_collision_0" quat="1 0 0 0" type="mesh" contype="2" conaffinity="2" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_shin_support" />
+              <geom name="visual_p_right_knee_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_knee_01" />
+              <geom name="visual_p_right_knee_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_knee_02" />
+              <geom name="visual_p_right_knee_03" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_knee_03" />
+              <body name="right_ankle" pos="0 0.00800999 -0.042">
+                <inertial pos="0.00624114 0.000141369 -0.0140921" quat="-0.0546173 0.722928 0.0788047 0.684238" mass="0.0212" diaginertia="9.79836e-06 5.82075e-06 5.66242e-06" />
+                <joint name="right_ankle" range="-1.22173 1.44862" armature="0.000631169" axis="0 -1 0" limited="true" frictionloss="0.01" damping="0.02" />
+                <geom name="right_ankle_full_1_collision" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="3" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_ankle__02" />
+                <geom name="right_foot_upper_collision" quat="1 0 0 0" type="mesh" conaffinity="3" group="3" density="0" mesh="c_right_full_foot_upper" friction="1.0 0.02 0.001" />
+                <geom name="visual_p_right_ankle_01" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_yellow" mesh="p_right_ankle_01" />
+                <geom name="visual_p_right_ankle_02" quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" density="0" material="display_body_black" mesh="p_right_ankle_02" />
+                <body name="right_foot" pos="0 0 -0.0239267" quat="0.999107 -0.0422578 0 0">
+                  <geom name="right_foot_collision" pos="0 -0.00202038 0.0238413" quat="0.999107 0.0422578 0 0" type="mesh" conaffinity="3" group="3" priority="1" rgba="0.7 0.72 0.73 0.3" density="0" mesh="c_right_full_foot_plate" friction="1.0 0.02 0.001" />
+                  <site name="right_foot" size="0.002" group="3" />
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="left_hip_yaw" joint="left_hip_yaw" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-0.453786 0.523599" />
+    <position name="left_hip_roll" joint="left_hip_roll" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-0.698132 0.453786" />
+    <position name="left_hip_pitch" joint="left_hip_pitch" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-1.91986 0.750492" />
+    <position name="left_knee" joint="left_knee" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-1.22173 1.29154" />
+    <position name="left_ankle" joint="left_ankle" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-1.44862 1.22173" />
+    <position name="neck_pitch" joint="neck_pitch" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-2.26893 0.959931" />
+    <position name="head_pitch" joint="head_pitch" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-1.5708 1.44862" />
+    <position name="head_yaw" joint="head_yaw" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-2.0944 2.0944" />
+    <position name="head_roll" joint="head_roll" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-0.296706 0.296706" />
+    <position name="right_hip_yaw" joint="right_hip_yaw" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-0.523599 0.349066" />
+    <position name="right_hip_roll" joint="right_hip_roll" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-0.453786 0.698132" />
+    <position name="right_hip_pitch" joint="right_hip_pitch" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-0.750492 1.91986" />
+    <position name="right_knee" joint="right_knee" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-1.29154 1.22173" />
+    <position name="right_ankle" joint="right_ankle" kp="2.5" kv="0.06" forcerange="-1.2 1.2" ctrlrange="-1.22173 1.44862" />
+  </actuator>
+  <sensor>
+    <framequat objtype="site" objname="imu" name="orientation" />
+    <gyro site="imu" name="angular-velocity" />
+    <gyro site="imu" name="imu_ang_vel" />
+    <velocimeter site="imu" name="imu_lin_vel" />
+    <accelerometer site="imu" name="imu_accel" />
+    <subtreeangmom body="trunk_base" name="root_angmom" />
+    <framequat name="imu_quat" objtype="site" objname="imu" />
+    <gyro name="imu_gyro" site="imu" />
+  </sensor>
+  <keyframe>
+    <key name="home" qpos="0 0 0.113441 1 0 0 0 -0.0107379 -0.0736311 -0.386563 0 0.386563 0.411107 0.349748 0 0 0.0107379 0.0736311 0.386563 0 -0.386563" ctrl="-0.0107379 -0.0736311 -0.386563 0 0.386563 0.411107 0.349748 0 0 0.0107379 0.0736311 0.386563 0 -0.386563" />
+  </keyframe>
+</mujoco>

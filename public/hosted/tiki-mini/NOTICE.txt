@@ -1,0 +1,3 @@
+TIKI-mini model converted from tiki_mini.urdf (studyTIKI course repository, https://github.com/samcho93/studyTIKI)
+with MuJoCo's URDF importer. Meshes decimated. Added: free joint, wheel velocity actuators, frictionless caster,
+IMU / wheel-speed sensors, 8-ray rangefinder "LiDAR", front camera, obstacle scene.

@@ -10,15 +10,34 @@
 //            kpa=10 min=1.5 res=1024 color=0.55,0.6,0.3 soil=0.36,0.29,0.18 fade=0"/>
 //   </custom>
 //
-// 키: ground(흔적을 그릴 바닥 geom: plane 또는 hfield), geoms(발 geom 이름, 쉼표 구분),
+// 키: ground(흔적을 그릴 바닥 geom: plane 또는 hfield, 쉼표로 여러 개 — 첫 번째 위에 그림),
+//     geoms(발 geom 이름, 쉼표 구분. * = 바닥에 닿는 모든 로봇 geom 을 자동으로),
+//     draw(0 이면 흔적은 그리지 않고 발 영향 수치만 계산),
 //     kpa(가장 진한 흔적이 되는 압력 kPa), min(흔적이 생기기 시작하는 압력 kPa), res(흔적 지도 해상도 px),
 //     color(눌린 풀 색 r,g,b 0..1), soil(아주 세게 눌려 드러난 흙 색), fade(풀이 다시 일어서는 반감기 s, 0 = 영구)
 import * as THREE from 'three';
-import { mj, type MjModel, type MjData } from './mujoco';
+import { mj, GEOM, type MjModel, type MjData } from './mujoco';
 
 export interface PrintSpec {
-  ground: number; geoms: number[]; kpa: number; min: number; res: number;
+  ground: number; grounds: number[]; geoms: number[]; auto: boolean; draw: boolean; kpa: number; min: number; res: number;
   color: number[]; soil: number[]; fade: number;
+}
+
+/** 발 하나가 지금 바닥에 주는 영향 (마지막 프레임) */
+export interface FootStat {
+  geom: number;
+  /** 법선 하중 N */
+  force: number;
+  /** 접지 압력 kPa */
+  kpa: number;
+  /** 바닥 지지력(spec.kpa) 대비 압력 0..∞ */
+  load: number;
+  /** 침하 깊이 m (접촉 침투 깊이) */
+  sink: number;
+  /** 접촉점 미끄럼 속도 m/s */
+  slip: number;
+  /** 접지 면적 m² */
+  area: number;
 }
 
 function readStr(buf: ArrayLike<number>, adr: number, len?: number): string {
@@ -42,13 +61,15 @@ export function parsePrints(m: MjModel): PrintSpec | null {
       for (let g = 0; g < m.ngeom; g++) if (readStr(m.names, m.name_geomadr[g]) === name) return g;
       return -1;
     };
-    const ground = gid(kv.ground ?? '');
-    const geoms = (kv.geoms ?? '').split(',').map((s) => gid(s.trim())).filter((g) => g >= 0);
-    if (ground < 0 || !geoms.length) { console.warn('[studio:prints] ground/geoms 를 찾지 못함', kv); return null; }
+    const grounds = (kv.ground ?? '').split(',').map((s) => gid(s.trim())).filter((g) => g >= 0);
+    const ground = grounds[0] ?? -1;
+    const auto = (kv.geoms ?? '').trim() === '*';
+    const geoms = auto ? [] : (kv.geoms ?? '').split(',').map((s) => gid(s.trim())).filter((g) => g >= 0);
+    if (ground < 0 || (!auto && !geoms.length)) { console.warn('[studio:prints] ground/geoms 를 찾지 못함', kv); return null; }
     const num = (k: string, d: number) => (kv[k] != null && isFinite(+kv[k]) ? +kv[k] : d);
     const col = (k: string, d: number[]) => (kv[k] ? kv[k].split(',').map(Number) : d);
     return {
-      ground, geoms, kpa: num('kpa', 10), min: num('min', 1.5), res: Math.min(4096, Math.max(128, num('res', 1024))),
+      ground, grounds, geoms, auto, draw: kv.draw !== '0', kpa: num('kpa', 10), min: num('min', 1.5), res: Math.min(4096, Math.max(128, num('res', 1024))),
       color: col('color', [0.55, 0.6, 0.3]), soil: col('soil', [0.36, 0.29, 0.18]), fade: num('fade', 0),
     };
   }
@@ -69,11 +90,17 @@ export class PrintLayer {
   private lastFade = 0;
   private inv = new THREE.Matrix4();
   private v = new THREE.Vector3();
-  private force: Float64Array;
-  private cpos: Float64Array;         // 발별 접촉점 (힘 가중 평균, 월드 x y z)
-  private area: Float64Array;
+  private acc = new Map<number, { f: number; x: number; y: number; z: number; sink: number; slip: number; nx: number; ny: number; nz: number }>();
+  private area0 = new Map<number, number>();   // 발 목록을 적은 경우: 발바닥 면적 π·a·b
   /** 마지막 프레임의 발별 압력(kPa) — 상태 표시용 */
   pressure: number[] = [];
+  /** 마지막 프레임에 바닥에 닿은 발들의 영향 */
+  stats: FootStat[] = [];
+  /** 리셋 이후 가장 깊은 침하(m) · 가장 큰 압력(kPa) */
+  peakSink = 0; peakKpa = 0;
+  /** 화면 표시·흔적 세기용으로 부드럽게 한 값 (충돌 순간의 한 프레임 튐을 걸러 냄, 시간 상수 약 0.1 s) */
+  private ema = new Map<number, { f: number; sink: number; slip: number }>();
+  private lastSim = -1;
 
   constructor(readonly spec: PrintSpec, private m: MjModel, readonly ground: THREE.Mesh) {
     const res = spec.res;
@@ -100,13 +127,30 @@ export class PrintLayer {
     this.overlay.receiveShadow = true;
     this.overlay.renderOrder = 1;
     this.overlay.raycast = () => {};   // 선택(피킹) 대상 아님
-    this.force = new Float64Array(spec.geoms.length);
-    this.cpos = new Float64Array(spec.geoms.length * 3);
-    this.area = new Float64Array(spec.geoms.length);
-    spec.geoms.forEach((g, k) => {
+    for (const g of spec.geoms) {
       const a = m.geom_size[g * 3], b = m.geom_size[g * 3 + 1] || a;
-      this.area[k] = Math.PI * a * b;
-    });
+      this.area0.set(g, Math.PI * a * b);
+    }
+    this.overlay.visible = spec.draw;
+  }
+
+  /** 발 geom 모양과 침하 깊이로 접지 타원(반지름 a×b, 방향 = 월드 벡터 dir) */
+  private patch(g: number, sink: number, d: MjData): { a: number; b: number; dx: number; dy: number; dz: number } {
+    const m = this.m, t = m.geom_type[g], s0 = m.geom_size[g * 3], s1 = m.geom_size[g * 3 + 1], xm = d.geom_xmat;
+    const ax = (c: number) => ({ dx: xm[g * 9 + c], dy: xm[g * 9 + 3 + c], dz: xm[g * 9 + 6 + c] });
+    const cap = (r: number) => Math.min(r, Math.max(0.3 * r, Math.sqrt(2 * r * Math.max(sink, 0.0005))));
+    if (this.area0.has(g)) return { a: s0, b: s1 || s0, ...ax(0) };
+    switch (t) {
+      case GEOM.BOX: return { a: s0, b: s1, ...ax(0) };
+      case GEOM.CYLINDER: {                 // 바퀴: 폭(축 방향 반길이) × 눌린 길이
+        const len = Math.min(0.6 * s0, Math.max(0.15 * s0, Math.sqrt(2 * s0 * Math.max(sink, 0.0005))));
+        const z = ax(2);
+        return Math.abs(z.dz) > 0.7 ? { a: s0, b: s0, ...ax(0) } : { a: s1, b: len, ...z };
+      }
+      case GEOM.SPHERE: case GEOM.CAPSULE: { const r = cap(s0); return { a: r, b: r, ...ax(0) }; }
+      case GEOM.ELLIPSOID: return { a: cap(s0), b: cap(s1), ...ax(0) };
+      default: { const r = Math.max(0.01, 0.35 * (m.geom_rbound[g] || 0.05)); return { a: r, b: r, ...ax(0) }; }
+    }
   }
 
   clear() {
@@ -120,29 +164,45 @@ export class PrintLayer {
   update(d: MjData) {
     this.overlay.matrix.copy(this.ground.matrix);
     this.overlay.matrixWorldNeedsUpdate = true;
-    this.overlay.visible = this.ground.visible;
-    if (d.time < this.lastTime - 1e-9) this.clear();          // 리셋
+    this.overlay.visible = this.ground.visible && this.spec.draw;
+    if (d.time < this.lastTime - 1e-9) { this.clear(); this.peakSink = 0; this.peakKpa = 0; this.ema.clear(); }   // 리셋
     const advanced = d.time !== this.lastTime;
     this.lastTime = d.time;
     if (!advanced) return;
     this.contactForces(d);
     const sp = this.spec, m = this.m;
     this.inv.copy(this.ground.matrix).invert();
-    this.pressure = [];
-    sp.geoms.forEach((g, k) => {
-      const kpa = this.force[k] / this.area[k] / 1000;
-      this.pressure.push(kpa);
-      if (kpa <= sp.min) return;
-      const I = Math.min(1, (kpa - sp.min) / Math.max(1e-6, sp.kpa - sp.min));
-      // 흔적 중심 = 실제로 바닥을 누른 접촉점(힘 가중 평균), 방향 = 발 geom x축 — 바닥 로컬 좌표로
-      const gm = d.geom_xmat, F = this.force[k];
-      this.v.set(this.cpos[k * 3] / F, this.cpos[k * 3 + 1] / F, this.cpos[k * 3 + 2] / F).applyMatrix4(this.inv);
+    this.pressure = sp.geoms.map(() => 0);
+    this.stats = [];
+    const dt = this.lastSim < 0 || d.time < this.lastSim ? 1 : d.time - this.lastSim;
+    this.lastSim = d.time;
+    const al = 1 - Math.exp(-dt / 0.1);
+    for (const [g, e] of this.ema) if (!this.acc.has(g)) { e.f *= 1 - al; if (e.f < 1e-3) this.ema.delete(g); }
+    for (const [g, c] of this.acc) {
+      if (c.f <= 1e-6) continue;
+      let e = this.ema.get(g);
+      if (!e) { e = { f: c.f, sink: c.sink, slip: c.slip / c.f }; this.ema.set(g, e); }
+      else { e.f += (c.f - e.f) * al; e.sink += (c.sink - e.sink) * al; e.slip += (c.slip / c.f - e.slip) * al; }
+      const F = e.f, sink = e.sink, slip = e.slip;
+      const pt = this.patch(g, sink, d);
+      const area = this.area0.get(g) ?? Math.PI * pt.a * pt.b;
+      const kpa = F / Math.max(1e-6, area) / 1000;
+      const li = sp.geoms.indexOf(g);
+      if (li >= 0) this.pressure[li] = kpa;
+      this.stats.push({ geom: g, force: F, kpa, load: kpa / Math.max(1e-6, sp.kpa), sink, slip, area });
+      if (sink > this.peakSink) this.peakSink = sink;
+      if (kpa > this.peakKpa) this.peakKpa = kpa;
+      if (!sp.draw || kpa <= sp.min) continue;
+      // 끌리면 미끄러진 방향으로 길게, 푹 꺼지면 더 진하게
+      const I = Math.min(1, (kpa - sp.min) / Math.max(1e-6, sp.kpa - sp.min) + Math.min(0.4, sink * 8));
+      // 흔적 중심 = 실제로 바닥을 누른 접촉점(힘 가중 평균), 방향 = 발 geom 축 — 바닥 로컬 좌표로
+      this.v.set(c.x / c.f, c.y / c.f, c.z / c.f).applyMatrix4(this.inv);
       const px = this.v.x, py = this.v.y;
-      this.v.set(gm[g * 9], gm[g * 9 + 3], gm[g * 9 + 6]).transformDirection(this.inv);
+      this.v.set(pt.dx, pt.dy, pt.dz).transformDirection(this.inv);
       const ang = Math.atan2(this.v.y, this.v.x);
-      const a = m.geom_size[g * 3], b = m.geom_size[g * 3 + 1] || a;
-      this.stamp(px, py, a, b, ang, I);
-    });
+      this.stamp(px, py, pt.a, pt.b, ang, I);
+    }
+    this.stats.sort((a, b) => b.force - a.force);
     if (sp.fade > 0 && d.time - this.lastFade > 1) {
       const f = Math.pow(0.5, (d.time - this.lastFade) / sp.fade);
       this.lastFade = d.time;
@@ -154,32 +214,44 @@ export class PrintLayer {
   }
 
   private contactForces(d: MjData) {
-    this.force.fill(0);
-    this.cpos.fill(0);
+    this.acc.clear();
     const n = d.ncon;
     if (!n) return;
-    const M = mj();
-    let vec: any = null, buf: any = null;
+    const M = mj(), m = this.m;
+    let vec: any = null, buf: any = null, vb: any = null;
     try {
       vec = d.contact;
       buf = new M.DoubleBuffer(6);
-      const gr = this.spec.ground, gs = this.spec.geoms;
+      vb = new M.DoubleBuffer(6);
+      const grs = this.spec.grounds, gs = this.spec.geoms, auto = this.spec.auto;
+      const gx = d.geom_xpos;
       for (let i = 0; i < n; i++) {
         const c = vec.get(i);
         if (!c) continue;
-        const g1 = c.geom1, g2 = c.geom2, cp = c.pos;
+        const g1 = c.geom1, g2 = c.geom2, cp = c.pos, fr = c.frame, dist = c.dist;
         c.delete?.();
-        const other = g1 === gr ? g2 : g2 === gr ? g1 : -1;
+        const other = grs.includes(g1) ? g2 : grs.includes(g2) ? g1 : -1;
         if (other < 0) continue;
-        const k = gs.indexOf(other);
-        if (k < 0) continue;
-        M.mj_contactForce(this.m, d, i, buf);
+        if (auto ? m.geom_bodyid[other] === 0 : !gs.includes(other)) continue;
+        M.mj_contactForce(m, d, i, buf);
         const fn = Math.max(0, buf.GetView()[0]);
-        this.force[k] += fn;
-        this.cpos[k * 3] += fn * cp[0]; this.cpos[k * 3 + 1] += fn * cp[1]; this.cpos[k * 3 + 2] += fn * cp[2];
+        // 접촉점에서 발 표면의 속도(바닥은 정지) → 법선 성분을 뺀 크기 = 미끄럼 속도
+        M.mj_objectVelocity(m, d, 5, other, vb, 0);
+        const v = vb.GetView();
+        const rx = cp[0] - gx[other * 3], ry = cp[1] - gx[other * 3 + 1], rz = cp[2] - gx[other * 3 + 2];
+        let vx = v[3] + v[1] * rz - v[2] * ry, vy = v[4] + v[2] * rx - v[0] * rz, vz = v[5] + v[0] * ry - v[1] * rx;
+        const vn = vx * fr[0] + vy * fr[1] + vz * fr[2];
+        vx -= vn * fr[0]; vy -= vn * fr[1]; vz -= vn * fr[2];
+        const slip = Math.hypot(vx, vy, vz);
+        let a = this.acc.get(other);
+        if (!a) { a = { f: 0, x: 0, y: 0, z: 0, sink: 0, slip: 0, nx: 0, ny: 0, nz: 0 }; this.acc.set(other, a); }
+        a.f += fn;
+        a.x += fn * cp[0]; a.y += fn * cp[1]; a.z += fn * cp[2];
+        a.slip += fn * slip;
+        if (-dist > a.sink) a.sink = -dist;
       }
     } catch { /* 접촉 정보를 못 읽으면 이번 프레임은 건너뜀 */ } finally {
-      vec?.delete?.(); buf?.delete?.();
+      vec?.delete?.(); buf?.delete?.(); vb?.delete?.();
     }
   }
 
@@ -232,7 +304,8 @@ export class PrintLayer {
         D[k] = C[0] + (S[0] - C[0]) * st;
         D[k + 1] = C[1] + (S[1] - C[1]) * st;
         D[k + 2] = C[2] + (S[2] - C[2]) * st;
-        D[k + 3] = Math.round(255 * Math.min(0.5, 0.08 + 0.45 * v)); // 은은하게: 눌린 풀은 살짝 밝고 누렇게
+        // 은은하게: 눌린 풀은 살짝 밝고 누렇게. 바닥 탭이 만든 흔적(geoms=*)은 더 또렷하게
+        D[k + 3] = Math.round(255 * (this.spec.auto ? Math.min(0.82, 0.18 + 0.7 * v) : Math.min(0.5, 0.08 + 0.45 * v)));
       }
     this.ctx.putImageData(this.img, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
     this.tex.needsUpdate = true;

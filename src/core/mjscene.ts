@@ -286,6 +286,7 @@ export class MjScene {
   private build() {
     const m = this.model;
     const ngeom = m.ngeom;
+    let terrainNames: Names | undefined;
     for (let g = 0; g < ngeom; g++) {
       const type = m.geom_type[g];
       let geo: THREE.BufferGeometry | null = null;
@@ -297,7 +298,8 @@ export class MjScene {
       if (type === GEOM.HFIELD && geo.getAttribute('color')) mat.vertexColors = true;
       const mesh = new THREE.Mesh(geo, mat);
       mesh.matrixAutoUpdate = false;
-      const isPlane = type === GEOM.PLANE || type === GEOM.HFIELD;
+      // 플레이그라운드 바닥 설정이 깐 돌(studio_terrain_*)도 바닥 취급: 화면 맞춤 범위에서 빼고 그림자도 안 드리움
+      const isPlane = type === GEOM.PLANE || type === GEOM.HFIELD || (m.geom_bodyid[g] === 0 && (terrainNames ??= new Names(m)).geom(g).startsWith('studio_terrain'));
       mesh.castShadow = !isPlane && mat.opacity > 0.5;
       mesh.receiveShadow = true;
       mesh.userData = { geomId: g, bodyId: m.geom_bodyid[g], isPlane };

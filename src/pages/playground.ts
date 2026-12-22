@@ -1,9 +1,11 @@
 import type { Page } from '../main';
-import { h, clear, panel, fmt, helpBtn, toast, checkbox, num, select, prompt as promptDlg, dragSplit } from '../ui/dom';
+import { h, clear, panel, fmt, helpBtn, toast, checkbox, num, select, prompt as promptDlg, confirmDlg, dragSplit } from '../ui/dom';
 import { SimView } from '../ui/simview';
 import { workspace } from '../core/workspace';
 import { compileWorkspace, errorBanner } from './common';
-import { Names, MjModel, MjData, INTEGRATORS, JNT_NAMES } from '../core/mujoco';
+import { Names, MjModel, MjData, INTEGRATORS, JNT_NAMES, mj, compileXML, type CompileResult } from '../core/mujoco';
+import { TERRAINS, terrainPreset, defaultTerrain, applyTerrain, bumpHeight, roughHeight, stoneCount, bearing, type TerrainCfg, type TerrainResult } from '../core/terrain';
+import { aiChat } from '../ui/aiChat';
 import { LiveChart } from '../ui/chart';
 import { CodeEditor } from '../ui/codeEditor';
 import { NEW_SCRIPT } from '../data/starters';
@@ -13,6 +15,7 @@ import { thumb } from './viewer';
 import { compileControl, scriptMeta } from '../core/scriptRuntime';
 import { motionsFor, type Motion } from '../data/motions';
 import { go } from '../core/actions';
+import { type BuilderState, type Ease, type KeyMode, EASE_LABEL, KEY_MODE_LABEL, emptyState, generate, parse, remap, poseAt, isBuilderCode, keyLabel, keysText, fromJson } from '../core/scriptBuilder';
 
 /** 내 스크립트: 워크스페이스의 scripts/*.js (MJCF 에디터에서 만들고 편집) */
 export const isScriptPath = (p: string) => /\.js$/i.test(p);
@@ -137,7 +140,7 @@ export const playgroundPage: Page = {
     let ctrlSliders: { inp: HTMLInputElement; val: HTMLElement }[] = [];
     let script: ((m: MjModel, d: MjData, t: number) => void) | null = null;
     /** 실행 중인 스크립트: 모델을 다시 불러오면 같은 코드로 다시 만든다 */
-    let active: { code: string; label: string; kind: 'motion' | 'mine' | 'tab'; id: string } | null = null;
+    let active: { code: string; label: string; kind: Kind; id: string } | null = null;
     let motionLog: string[] = [];
     let motionUI: { refresh: () => void; log: () => void } | null = null;
     let scriptErr: HTMLElement;
@@ -149,6 +152,7 @@ export const playgroundPage: Page = {
     let recInfo: HTMLElement;
     let stateEls: { el: HTMLElement; get: (d: MjData) => string }[] = [];
     let activeTab = 'ctrl';
+    type Kind = 'motion' | 'mine' | 'tab' | 'build';
 
     // ---------- transport ----------
     const playBtn = h('button', { class: 'btn primary', tip: '재생 / 일시정지 (Space)' }, '▶ 재생');
@@ -175,7 +179,9 @@ export const playgroundPage: Page = {
       ['ctrl', '제어', () => buildCtrl()],
       ['state', '상태', () => buildState()],
       ['opt', '물리 옵션', () => buildOpt()],
+      ['ground', '🌍 바닥', () => buildGround()],
       ['plot', '그래프', () => buildPlot()],
+      ['build', '🧩 동작 만들기', () => buildBuilder()],
       ['script', '스크립트', () => buildScript()],
       ['rec', '기록', () => buildRec()],
     ];
@@ -187,6 +193,8 @@ export const playgroundPage: Page = {
       let c = tabCache.get(id);
       if (!c) { c = TABS.find((t) => t[0] === id)![2](); tabCache.set(id, c); }
       tabsBody.appendChild(c);
+      if (id === 'ctrl') syncCtrl(true);
+      if (id === 'build') bUI?.sync();
     };
     for (const [id, label] of TABS) tabsHead.appendChild(h('button', { class: 'tab', 'data-tab': id, onclick: () => showTab(id) }, label));
 
@@ -222,13 +230,13 @@ export const playgroundPage: Page = {
       return box;
     };
     // ---------- 동작 (모델별 내장 동작 + 내 스크립트) ----------
-    const startScript = (code: string, label: string, kind: 'motion' | 'mine' | 'tab', id: string, reset = true): boolean => {
+    const startScript = (code: string, label: string, kind: Kind, id: string, reset = true): boolean => {
       try {
         if (reset) { view.reset(); chart?.clear(); }
         motionLog = [];
         script = compileControl(code, model!, (msg) => { motionLog.push(msg); if (motionLog.length > 60) motionLog.shift(); motionUI?.log(); });
         active = { code, label, kind, id };
-        if (kind !== 'tab') showInTab(code, (kind === 'motion' ? '🎬 동작: ' : '📜 내 스크립트: ') + label, true);
+        if (kind !== 'tab') showInTab(code, KIND_LABEL[kind] + label, true);
         if (!view.running) { view.running = true; syncTransport(); }
         motionUI?.refresh(); syncScriptTab();
         return true;
@@ -239,6 +247,9 @@ export const playgroundPage: Page = {
         return false;
       }
     };
+    const KIND_LABEL: Record<Kind, string> = { motion: '🎬 동작: ', mine: '📜 내 스크립트: ', tab: '✏ ', build: '🧩 동작 만들기: ' };
+    /** 스크립트만 멈춤 (제어 입력은 그대로 둠) — 동작 만들기에서 슬라이더를 직접 잡을 때 */
+    const haltScript = () => { if (!script && !active) return; script = null; active = null; motionUI?.refresh(); syncScriptTab(); };
     const stopScript = () => {
       script = null; active = null;
       const m = model, d = view.data;
@@ -261,9 +272,9 @@ export const playgroundPage: Page = {
     };
     /** 스크립트 탭을 열 때 보여 줄 코드: 실행 중인 동작 > 이 모델에서 직접 고친 코드 > 이 모델의 첫 동작 > 이 모델용 시작 코드 */
     const defaultTab = (): { code: string; label: string } => {
-      if (active) return { code: active.code, label: active.kind === 'tab' ? '✏ 직접 작성 (실행 중)' : (active.kind === 'motion' ? '🎬 동작: ' : '📜 내 스크립트: ') + active.label };
+      if (active) return { code: active.code, label: active.kind === 'tab' ? '✏ 직접 작성 (실행 중)' : KIND_LABEL[active.kind] + active.label };
       const dr = readDrafts()[draftKey()];
-      if (dr) return { code: dr, label: '✏ 이 모델에서 직접 고친 스크립트' };
+      if (dr) return { code: dr, label: isBuilderCode(dr) ? '🧩 동작 만들기에서 만든 코드' : '✏ 이 모델에서 직접 고친 스크립트' };
       const mo = curMotions()[0];
       if (mo) return { code: mo.code, label: '🎬 동작: ' + mo.name + ' (이 모델의 첫 동작)' };
       return { code: NEW_SCRIPT(model ? Array.from({ length: model.nu }, (_, i) => names.actuator(i)) : []), label: '📄 이 모델용 시작 코드' };
@@ -283,7 +294,7 @@ export const playgroundPage: Page = {
       const mine = h('div', { class: 'motion-grid' });
       const status = h('div', { class: 'motion-status' });
       const logEl = h('pre', { class: 'motion-log' });
-      const btn = (label: string, desc: string, keys: string | undefined, kind: 'motion' | 'mine', id: string, code: () => string, extra?: HTMLElement) => {
+      const btn = (label: string, desc: string, keys: string | undefined, kind: Kind, id: string, code: () => string, extra?: HTMLElement) => {
         const b = h('button', { class: 'motion-btn', 'data-id': kind + ':' + id, tip: desc + (keys ? `\n⌨ ${keys}` : '') },
           h('b', null, label), desc ? h('small', null, desc) : null, keys ? h('small', { class: 'keys' }, '⌨ ' + keys) : null);
         b.onclick = () => { if (active && active.kind === kind && active.id === id) stopScript(); else startScript(code(), label, kind, id); };
@@ -391,6 +402,139 @@ export const playgroundPage: Page = {
     };
     const rebuildOpt = () => { tabCache.delete('opt'); if (activeTab === 'opt') showTab('opt'); };
 
+    // ---------- 바닥 재질 · 지형 ----------
+    let terrainInfo: TerrainResult | null = null;
+    const readTerrains = (): Record<string, Partial<TerrainCfg>> => { try { return JSON.parse(localStorage.getItem('pgTerrain') || '{}'); } catch { return {}; } };
+    const terrainCfg = (): TerrainCfg => ({ ...defaultTerrain(), ...(readTerrains()[draftKey()] || {}) });
+    const setTerrain = (c: TerrainCfg) => {
+      const all = readTerrains(), k = draftKey();
+      delete all[k];
+      if (c.preset !== 'original' || c.size !== 6 || !c.pad) all[k] = c;
+      const ks = Object.keys(all); for (const x of ks.slice(0, Math.max(0, ks.length - 40))) delete all[x];
+      try { localStorage.setItem('pgTerrain', JSON.stringify(all)); } catch { /* 용량 초과 무시 */ }
+      load(true, 'terrain');
+    };
+    /** 워크스페이스 모델을 바닥 설정을 적용해 컴파일 (실패하면 원래 모델로) */
+    const compileWithTerrain = (): CompileResult => {
+      terrainInfo = null;
+      if (!workspace.hasModel) return compileWorkspace();
+      const c = terrainCfg();
+      if (c.preset === 'original') return compileWorkspace();
+      try {
+        terrainInfo = applyTerrain(workspace.xml, c);
+      } catch (e: any) {
+        terrainInfo = { xml: workspace.xml, floor: null, note: '바닥 적용 실패: ' + (e?.message ?? e), grid: 0, stones: 0, hmax: 0, size: 0 };
+      }
+      if (terrainInfo.xml === workspace.xml) return compileWorkspace();
+      const r = compileXML(terrainInfo.xml, workspace.files, workspace.main);
+      if (!r.error) return r;
+      terrainInfo = { ...terrainInfo, floor: null, note: '바닥 적용 실패(원래 바닥 사용): ' + r.error };
+      toast(terrainInfo.note, 'error', 6000);
+      return compileWorkspace();
+    };
+    const cm = (m: number) => `${Math.round(m * 1000) / 10} cm`;
+    const buildGround = () => {
+      const c = terrainCfg();
+      const p = terrainPreset(c.preset);
+      const orig = c.preset === 'original';
+      const box = h('div');
+      const grid = h('div', { class: 'terrain-grid' });
+      for (const t of TERRAINS) {
+        grid.appendChild(h('button', {
+          class: 'terrain-btn' + (t.id === c.preset ? ' on' : ''),
+          tip: `${t.desc}\n마찰 ${t.friction[0]} · 무르기 ${t.soft}% · 울퉁불퉁 ${t.bump}% · 비포장 ${t.rough}%`,
+          onclick: () => setTerrain({ ...defaultTerrain(t.id), size: c.size, seed: c.seed, pad: c.pad }),
+        }, h('span', { class: 'ti' }, t.icon), h('b', null, t.name), h('small', null, t.desc)));
+      }
+      const info = h('div', { class: 'terrain-info small' });
+      const ti = terrainInfo;
+      if (orig) info.append(h('span', { class: 'muted' }, '모델 MJCF 에 적힌 바닥을 그대로 씁니다. 위에서 재질을 고르면 바닥이 바뀝니다.'));
+      else if (ti && ti.floor != null) {
+        info.append(h('span', { class: 'badge on' }, p.icon + ' ' + p.name), ' ',
+          `바닥 geom ${ti.floor ? `'${ti.floor}'` : '(이름 없음)'}에 적용`,
+          ti.grid ? ` · 지형 ${+(ti.size * 2).toFixed(1)} m × ${+(ti.size * 2).toFixed(1)} m (${ti.grid}×${ti.grid} 격자${ti.size < c.size ? ', 모델 바닥 크기에 맞춤' : ''}) · 가장 높은 곳 ${cm(ti.hmax)}` : ' · 평평한 바닥',
+          ti.stones ? ` · 돌 ${ti.stones}개` : '',
+          ti.ownHfield ? ` · 모델에 있던 높이맵 지형 ${ti.ownHfield}개도 같은 재질로 바꿈 (울퉁불퉁·비포장 슬라이더는 쓰지 않음)` : '');
+      } else info.append(h('span', { class: 'badge warn' }, '적용 안 됨'), ' ', ti?.note || '바닥을 찾지 못했습니다');
+      const rows = h('div', { class: 'terrain-sliders' });
+      const slider = (label: string, key: 'bump' | 'rough' | 'friction' | 'soft' | 'size', min: number, max: number, step: number, desc: (v: number) => string, tip: string) => {
+        const inp = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(c[key]) }) as HTMLInputElement;
+        const val = h('span', { class: 'sv wide' }, desc(c[key]));
+        inp.disabled = orig;
+        inp.oninput = () => { val.textContent = desc(+inp.value); };
+        inp.onchange = () => setTerrain({ ...c, [key]: +inp.value });
+        rows.appendChild(h('div', { class: 'slider-row', tip }, h('label', null, label), inp, val));
+      };
+      const frLabel = (v: number) => v < 0.1 ? '아주 미끄러움' : v < 0.3 ? '미끄러움' : v < 0.6 ? '약간 미끄러움' : v < 1.2 ? '보통' : '잘 붙음';
+      slider('울퉁불퉁 정도', 'bump', 0, 100, 1, (v) => `${v}% · 언덕 최고 ${cm(bumpHeight(v))}`, '완만한 언덕과 패인 곳(파장 약 2 m)의 높이. 0이면 평평');
+      slider('비포장 정도', 'rough', 0, 100, 1, (v) => `${v}% · 잔요철 ${cm(roughHeight(v))} · 돌 ${stoneCount(v, c.size)}개`, '자잘한 요철(파장 약 15 cm)과 흩어진 돌의 양. 높을수록 구름 저항도 커집니다');
+      slider('마찰 계수', 'friction', 0.01, 2, 0.01, (v) => `${v.toFixed(2)} · ${frLabel(v)}`, '바닥의 미끄럼 마찰 계수. 바닥 값이 로봇 발/바퀴 값보다 우선합니다(priority)');
+      slider('바닥 무르기', 'soft', 0, 100, 1, (v) => `${v}% · ${v < 15 ? '단단함' : v < 45 ? '약간 무름' : v < 75 ? '무름' : '푹 꺼짐'}`, '접촉의 부드러움(solref/solimp). 높으면 발이 바닥에 조금 파묻히고 덜 튑니다');
+      slider('지형 크기', 'size', 2, 15, 0.5, (v) => `${v * 2} m × ${v * 2} m`, '울퉁불퉁한 지형이 깔리는 범위. 그 바깥은 같은 재질의 평평한 바닥');
+      const actions = h('div', { class: 'row gap wrap' },
+        checkbox('출발 지점 주변 평평하게', c.pad, (v) => setTerrain({ ...c, pad: v }), '원점 반경 약 1 m 는 평평하게 두고 돌도 놓지 않습니다 (로봇이 지형에 박힌 채 시작하지 않게)'),
+        h('button', { class: 'btn small', disabled: orig || (!c.bump && !c.rough), tip: '같은 설정으로 언덕·돌 배치만 새로', onclick: () => setTerrain({ ...c, seed: c.seed + 1 }) }, '🎲 다른 지형'),
+        h('button', { class: 'btn small', disabled: orig, tip: `${p.name} 기본값으로`, onclick: () => setTerrain({ ...defaultTerrain(p.id), size: c.size, seed: c.seed, pad: c.pad }) }, '↺ 기본값'));
+      if (orig) rows.style.opacity = '0.5';
+      box.appendChild(panel('바닥 재질', 'playground-ground', grid, info));
+      box.appendChild(buildFeet(c, orig));
+      box.appendChild(panel('지형 · 접촉 조절', 'playground-ground', rows, actions,
+        h('p', { class: 'muted small' }, '값을 바꾸면 모델을 다시 불러와 처음 상태부터 시작합니다(실행 중인 동작은 이어서 실행). 모델 XML 파일은 바뀌지 않고, 설정은 모델마다 기억됩니다.')));
+      return box;
+    };
+    // ---------- 발이 지형에 주는 영향 (실시간) ----------
+    let feetUI: (() => void) | null = null;
+    const footName = (g: number) => {
+      const m = model!, gn = names.get('geom', g), bn = names.body(m.geom_bodyid[g]);
+      return gn ? (gn.includes(bn) ? gn : `${bn} · ${gn}`) : bn;
+    };
+    const f1 = (v: number) => (isFinite(v) ? v : 0).toFixed(1);
+    const buildFeet = (c: TerrainCfg, orig: boolean) => {
+      const p = terrainPreset(c.preset);
+      const pl = view.scene?.prints ?? null;
+      feetUI = null;
+      if (!pl) return panel('👣 발 영향', 'playground-ground', h('p', { class: 'muted small' }, orig ? '위에서 바닥 재질을 고르면, 로봇 발·바퀴가 바닥을 얼마나 누르고 파고드는지(하중·압력·침하·미끄럼)를 실시간으로 보여 주고 무른 바닥에는 흔적을 남깁니다.' : '바닥을 찾지 못해 발 영향을 잴 수 없습니다.'));
+      const bear = orig ? pl.spec.kpa : bearing(c);
+      const summary = h('div', { class: 'feet-sum small' });
+      const body = h('tbody');
+      const table = h('table', { class: 'feet-table' },
+        h('thead', null, h('tr', null,
+          h('th', { tip: '바닥에 닿은 로봇 발·바퀴·물체 geom (바디 · geom 이름). 누르는 힘이 큰 순서' }, '닿은 부분'),
+          h('th', { tip: '바닥이 받치는 힘 (법선 접촉력)' }, '하중 N'),
+          h('th', { tip: '하중 ÷ 접지 면적. 둥근 발·바퀴는 파고들수록 면적이 넓어집니다' }, '압력 kPa'),
+          h('th', { tip: `바닥 지지력 ${f1(bear)} kPa 대비 압력. 100% 를 넘으면 가장 깊은 흔적` }, '지지력 대비'),
+          h('th', { tip: '바닥에 파고든 깊이 (접촉 침투). 바닥 무르기가 클수록 깊어집니다' }, '침하 mm'),
+          h('th', { tip: '접촉점에서 발이 바닥 위를 미끄러지는 속도. 빙판·진흙에서 커집니다' }, '미끄럼 cm/s'))),
+        body);
+      const what = p.print && !orig ? (c.prints ? p.print.what : '흔적 그리기를 껐습니다') : orig ? (pl.spec.draw ? '모델에 정의된 발자국' : '흔적 없음') : '단단한 바닥이라 흔적이 남지 않습니다 (수치만 표시)';
+      const head = h('div', { class: 'row gap wrap small' },
+        h('span', { class: 'badge' }, `지지력 ${f1(bear)} kPa`), h('span', { class: 'muted' }, '흔적: ' + what));
+      const ctl = h('div', { class: 'row gap wrap' },
+        !orig && p.print ? checkbox('발 흔적 그리기', c.prints, (v) => setTerrain({ ...c, prints: v }), '바닥 위에 발자국·바퀴 자국을 그립니다. 압력이 지지력에 가까울수록 진하고, 미끄러지면 끌린 자국이 됩니다') : null,
+        h('button', { class: 'btn small', tip: '바닥에 그려진 흔적과 최대값 기록을 지웁니다 (리셋해도 지워짐)', onclick: () => { pl.clear(); pl.peakKpa = 0; pl.peakSink = 0; feetUI?.(); } }, '🧹 흔적 지우기'));
+      const bar = (v: number) => {
+        const w = Math.min(100, v * 100);
+        return h('div', { class: 'feet-bar' + (v >= 1 ? ' over' : v >= 0.5 ? ' mid' : '') }, h('i', { style: `width:${w}%` }), h('span', null, `${Math.round(v * 100)}%`));
+      };
+      const refresh = () => {
+        const st = pl.stats.slice(0, 10);
+        clear(body);
+        let tot = 0, slipMax = 0, sinkMax = 0;
+        for (const f of pl.stats) { tot += f.force; slipMax = Math.max(slipMax, f.slip); sinkMax = Math.max(sinkMax, f.sink); }
+        for (const f of st) body.appendChild(h('tr', null,
+          h('td', { class: 'nm', tip: footName(f.geom) }, footName(f.geom)), h('td', null, f1(f.force)), h('td', null, f1(f.kpa)),
+          h('td', null, bar(f.kpa / bear)), h('td', null, f1(f.sink * 1000)), h('td', { class: f.slip > 0.05 ? 'warn' : '' }, f1(f.slip * 100))));
+        if (!st.length) body.appendChild(h('tr', null, h('td', { colspan: '6', class: 'muted' }, view.running ? '바닥에 닿은 발이 없습니다' : '▶ 재생하면 실시간으로 표시됩니다')));
+        clear(summary);
+        summary.append(
+          `닿은 곳 ${pl.stats.length}개 · 전체 하중 ${f1(tot)} N · 지금 침하 최대 ${f1(sinkMax * 1000)} mm · 미끄럼 최대 ${f1(slipMax * 100)} cm/s`,
+          h('br'), h('span', { class: 'muted' }, `리셋 이후 최대: 압력 ${f1(pl.peakKpa)} kPa (지지력의 ${Math.round((pl.peakKpa / bear) * 100)}%) · 침하 ${f1(pl.peakSink * 1000)} mm`));
+      };
+      feetUI = refresh;
+      refresh();
+      return panel('👣 발 영향 (실시간)', 'playground-ground', head, summary, h('div', { class: 'feet-wrap' }, table), ctl);
+    };
+
     // ---------- plot ----------
     const buildPlot = () => {
       const m = model!;
@@ -487,9 +631,327 @@ export const playgroundPage: Page = {
         h('div', { class: 'row gap wrap' }, h('button', { class: 'btn primary small', onclick: run }, '▶ 적용'), h('button', { class: 'btn small', onclick: stop }, '■ 중지'), tpl,
           h('button', { class: 'btn small', tip: '워크스페이스의 scripts/ 폴더에 저장합니다. 제어 탭의 "내 스크립트" 버튼으로 실행하고, MJCF 에디터에서 편집할 수 있습니다', onclick: saveMine }, '💾 내 스크립트로 저장'), status),
         h('div', { class: 'small muted script-src-row' }, '코드: ', tabSrc),
-        host, grip, scriptErr));
+        host, grip, scriptErr),
+        panel('🤖 AI로 만들기 (Claude Code)', 'playground-ai',
+          aiChat({ mode: 'script', key: 's:' + draftKey(), examples: AI_SCRIPT_EX, check: (c) => dryRun(c),
+            apply: (code, runNow) => {
+              ed.value = code; ed.setError(-1); writeDraft(code);
+              if (tabSrc) tabSrc.textContent = '🤖 AI가 만든 코드';
+              if (runNow) { scriptErr.textContent = ''; startScript(code, scriptMeta(code, 'AI 스크립트').name, 'tab', 'tab', true); }
+            },
+            context: () => modelContext() + '\n\n## 스크립트 탭의 지금 코드 (' + (tabSrc?.textContent || '') + ')\n```js\n' + ed.value + '\n```' })));
     };
     let stopScriptUI: (msg: string) => void = () => stopScript();
+
+
+
+    // ---------- 🤖 AI 창 도우미: 모델 설명과 시험 실행 ----------
+    const actKind = (i: number) => {
+      const m = model!, bt = m.actuator_biastype[i], dt = m.actuator_dyntype[i], bp = m.actuator_biasprm;
+      if (bt === 0) return dt === 0 ? 'motor (힘·토크 직접)' : `motor (dyntype ${dt})`;
+      if (bt === 1) {
+        const b1 = bp[10 * i + 1], b2 = bp[10 * i + 2];
+        if (b1 !== 0) return `position (목표 위치 서보, kp=${fmt(-b1)}${b2 ? `, kv=${fmt(-b2)}` : ''})`;
+        if (b2 !== 0) return `velocity (목표 속도, kv=${fmt(-b2)})`;
+        return 'affine';
+      }
+      return bt === 2 ? 'muscle' : `기타 (biastype ${bt})`;
+    };
+    const actTarget = (i: number) => {
+      const m = model!, id = m.actuator_trnid[2 * i], t = m.actuator_trntype[i], g = m.actuator_gear[6 * i];
+      const what = t === 0 || t === 1 ? `관절 ${names.joint(id)}` : t === 3 ? `텐던 ${names.get('tendon', id) || id}` : t === 4 ? `사이트 ${names.site(id)}` : t === 5 ? `바디 ${names.body(id)}` : `trntype ${t}`;
+      return what + (g !== 1 ? ` (gear ${fmt(g)})` : '');
+    };
+    /** AI 에게 보내는 지금 모델 설명: 크기, 액추에이터 표, 관절, 센서, 바디, MJCF 원문 */
+    const modelContext = () => {
+      const m = model!, L: string[] = [];
+      L.push(`프로젝트: ${workspace.name}${workspace.source ? ` (출처 ${workspace.source})` : ''}`);
+      if (terrainInfo?.floor != null) { const c = terrainCfg(); L.push(`바닥: 플레이그라운드에서 '${terrainPreset(c.preset).name}' 로 바꿔 둠 (마찰 ${c.friction} · 울퉁불퉁 ${c.bump}% · 비포장 ${c.rough}% · 무르기 ${c.soft}%). 아래 MJCF 원문의 바닥과 다름`); }
+      L.push(`timestep ${m.opt.timestep} · nq ${m.nq} · nv ${m.nv} · nu ${m.nu} · 키프레임 ${m.nkey} · 중력 ${Array.from(m.opt.gravity as Float64Array).map((x) => fmt(x)).join(' ')}`);
+      L.push('', '## 액추에이터 (번호 · 이름 · 종류 · ctrlrange · 구동 대상 · 지금 ctrl)');
+      for (let i = 0; i < m.nu; i++) {
+        const lim = m.actuator_ctrllimited[i];
+        L.push(`${i} · ${names.get('actuator', i) || '(이름 없음: 번호로만 지정)'} · ${actKind(i)} · ${lim ? `${fmt(m.actuator_ctrlrange[2 * i])} ~ ${fmt(m.actuator_ctrlrange[2 * i + 1])}` : '제한 없음'} · ${actTarget(i)} · ${fmt(view.data!.ctrl[i])}`);
+      }
+      L.push('', '## 관절 (이름 · 종류 · 범위 · 지금 값)');
+      for (let j = 0; j < m.njnt; j++) {
+        const t = m.jnt_type[j], qa = m.jnt_qposadr[j];
+        L.push(`${names.joint(j)} · ${JNT_NAMES[t]} · ${m.jnt_limited[j] ? `${fmt(m.jnt_range[2 * j])} ~ ${fmt(m.jnt_range[2 * j + 1])}` : '제한 없음'}${t >= 2 ? ` · ${fmt(view.data!.qpos[qa])}` : ''}`);
+      }
+      if (m.nsensor) { L.push('', '## 센서 (이름 · 차원)'); for (let k = 0; k < m.nsensor; k++) L.push(`${names.sensor(k)} · ${m.sensor_dim[k]}`); }
+      L.push('', `## 바디 (${m.nbody}개)`, Array.from({ length: Math.min(m.nbody, 80) }, (_, b) => names.body(b)).join(', '));
+      if (m.nkey) L.push('', '## 키프레임', Array.from({ length: m.nkey }, (_, k) => names.key(k)).join(', '), '(리셋하면 첫 키프레임에서 시작)');
+      let budget = 90000;
+      for (const p of [...workspace.files.keys()].filter((f) => /\.(xml|mjcf)$/i.test(f)).sort((a, b) => (a === workspace.main ? -1 : b === workspace.main ? 1 : 0))) {
+        const txt = workspace.readText(p);
+        if (budget <= 0) { L.push('', `## ${p} (길어서 생략)`); continue; }
+        L.push('', `## MJCF 파일 ${p}${p === workspace.main ? ' (메인)' : ''}`, '```xml', txt.slice(0, budget), txt.length > budget ? '…(이하 생략)' : '', '```');
+        budget -= txt.length;
+      }
+      return L.join('\n');
+    };
+    /** 스크립트를 지금 화면과 별개인 MjData 로 몇 초 돌려 본다: 오류·발산이면 메시지, 괜찮으면 null */
+    const dryRun = async (code: string, seconds = 4): Promise<string | null> => {
+      const m = model!, M = mj(), d = new M.MjData(m);
+      try {
+        if (m.nkey) M.mj_resetDataKeyframe(m, d, 0); else M.mj_resetData(m, d);
+        M.mj_forward(m, d);
+        const logs: string[] = [];
+        const f = compileControl(code, m, (x) => { if (logs.length < 5) logs.push(x); });
+        const n = Math.min(Math.ceil(seconds / m.opt.timestep), 40000), t0 = performance.now();
+        for (let i = 0; i < n; i++) {
+          (d.xfrc_applied as Float64Array).fill(0);
+          f(m, d, d.time);
+          M.mj_step(m, d);
+          if (i % 100 === 0) {
+            if (!(d.qpos as Float64Array).every(Number.isFinite)) return `시뮬레이션이 발산했습니다 (t=${d.time.toFixed(2)}초에 qpos 가 NaN/무한대)`;
+            if (!(d.ctrl as Float64Array).every(Number.isFinite)) return `ctrl 에 NaN/무한대가 들어갔습니다 (t=${d.time.toFixed(2)}초)`;
+            if (performance.now() - t0 > 3000) break;
+            if (i % 2000 === 0) await new Promise((r) => setTimeout(r, 0));
+          }
+        }
+        return null;
+      } catch (e: any) { return '실행 오류: ' + e.message; }
+      finally { try { d.delete(); } catch { /* ignore */ } }
+    };
+    const AI_SCRIPT_EX = ['모든 관절을 천천히 흔들어 보는 스크립트 만들어줘', '키보드로 조종할 수 있게 해줘', '지금 스크립트가 어떻게 동작하는지 설명해줘', '지금 코드에 주석을 달아줘'];
+    const AI_BUILD_EX = ['인사하듯 손을 흔드는 동작', '물건을 집어서 옆으로 옮기는 동작', '주요 관절을 하나씩 끝까지 움직여 보는 동작', '키보드로 관절을 하나씩 조종하게 해줘'];
+
+    // ---------- 🧩 동작 만들기: 자세 타임라인 + 키보드 매핑 → 스크립트 코드 ----------
+    let bState: BuilderState | null = null;
+    let bSel = -1;                                    // 편집 중인 자세 (-1 = 없음)
+    let bUndo: BuilderState | null = null;            // AI 적용 전 상태
+    let bUI: { sync: () => void; now: (i: number) => void } | null = null;
+    const actIds = () => Array.from({ length: model!.nu }, (_, i): string | number => names.get('actuator', i) || i);
+    const readBuilds = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem('pgBuilder') || '{}'); } catch { return {}; } };
+    const saveBuild = (st: BuilderState) => {
+      const d = readBuilds(), k = draftKey();
+      delete d[k]; d[k] = JSON.stringify(st);
+      const ks = Object.keys(d); for (const x of ks.slice(0, Math.max(0, ks.length - 30))) delete d[x];
+      try { localStorage.setItem('pgBuilder', JSON.stringify(d)); } catch { /* 용량 초과 무시 */ }
+    };
+    const loadBuild = (): BuilderState => {
+      const acts = actIds(), raw = readBuilds()[draftKey()];
+      if (raw) { try { return remap(JSON.parse(raw), acts, (j) => view.data!.ctrl[j]).state; } catch { /* 깨진 값은 버림 */ } }
+      return emptyState(acts);
+    };
+    const RESERVED: Record<string, string> = { ' ': '재생/일시정지', f: '화면 맞춤', t: '따라가기', backspace: '리셋', arrowright: '한 스텝' };
+    const buildBuilder = () => {
+      const m = model!;
+      if (!m.nu) return h('div', null, panel('🧩 동작 만들기', 'playground-builder', h('p', { class: 'muted' }, '이 모델에는 액추에이터가 없어 동작을 만들 수 없습니다. MJCF 에디터에서 <actuator>를 추가해 보세요.')));
+      const s = (bState ??= loadBuild());
+      const persist = () => saveBuild(s);
+      const rebuild = () => { tabCache.delete('build'); if (activeTab === 'build') showTab('build'); };
+      const takeOver = () => {                       // 슬라이더를 직접 쓰려면 실행 중인 스크립트를 멈춤
+        if (script) { haltScript(); toast('실행 중이던 스크립트를 멈추고 직접 조작합니다', 'info', 1800); }
+        if (!view.running) { view.running = true; syncTransport(); }
+      };
+
+      // --- 자세 잡기 슬라이더 ---
+      const sl: { inp: HTMLInputElement; val: HTMLElement }[] = [];
+      const grid = h('div', { class: 'slider-grid' });
+      for (let i = 0; i < m.nu; i++) {
+        const limited = m.actuator_ctrllimited[i];
+        const lo = limited ? m.actuator_ctrlrange[2 * i] : -1, hi = limited ? m.actuator_ctrlrange[2 * i + 1] : 1;
+        const inp = h('input', { type: 'range', min: String(lo), max: String(hi), step: String((hi - lo) / 400), value: String(view.data!.ctrl[i]) }) as HTMLInputElement;
+        const val = h('span', { class: 'sv' }, fmt(view.data!.ctrl[i]));
+        inp.oninput = () => {
+          takeOver();
+          const v = parseFloat(inp.value);
+          view.data!.ctrl[i] = v; val.textContent = fmt(v);
+          if (bSel >= 0 && s.poses[bSel]) { s.poses[bSel].v[i] = v; persist(); }
+        };
+        sl.push({ inp, val });
+        grid.appendChild(h('div', { class: 'slider-row', tip: `ctrlrange ${fmt(lo)} ~ ${fmt(hi)}${limited ? '' : ' (제한 없음: ±1 표시)'}` }, h('label', null, names.actuator(i)), inp, val));
+      }
+      const syncSl = () => sl.forEach((x, i) => { x.inp.value = String(view.data!.ctrl[i]); x.val.textContent = fmt(view.data!.ctrl[i]); });
+      const editing = h('div', { class: 'small pose-editing' });
+
+      // --- 자세 목록 ---
+      const list = h('div', { class: 'pose-list' });
+      const total = h('span', { class: 'muted small' });
+      const applyPose = (i: number) => { const p = s.poses[i]; if (!p) return; view.data!.ctrl.set(p.v); syncSl(); };
+      const selectPose = (i: number) => {
+        if (bSel === i) bSel = -1;
+        else { bSel = i; takeOver(); applyPose(i); }
+        render();
+      };
+      const move = (i: number, d: number) => {
+        const j = i + d; if (j < 0 || j >= s.poses.length) return;
+        [s.poses[i], s.poses[j]] = [s.poses[j], s.poses[i]];
+        if (bSel === i) bSel = j; else if (bSel === j) bSel = i;
+        persist(); render();
+      };
+      const iconBtn = (label: string, tip: string, fn: () => void) => h('button', { class: 'icon-btn small', tip, onclick: (e: MouseEvent) => { e.stopPropagation(); fn(); } }, label);
+      const render = () => {
+        clear(list);
+        if (!s.poses.length) list.appendChild(h('p', { class: 'muted small' }, '아직 자세가 없습니다. 위 슬라이더로 자세를 잡고 ', h('b', null, '+ 현재 자세 추가'), '를 누르세요.'));
+        s.poses.forEach((p, i) => {
+          const name = h('input', { class: 'input pose-name', value: p.name }) as HTMLInputElement;
+          name.onchange = () => { p.name = name.value.trim() || `자세 ${i + 1}`; persist(); };
+          const row = h('div', { class: 'pose-row' + (i === bSel ? ' sel' : ''), 'data-i': String(i), tip: '클릭하면 이 자세를 불러와 편집합니다 (다시 클릭하면 편집 끝)' },
+            h('span', { class: 'pose-no' }, String(i + 1)), name,
+            h('label', { class: 'pose-f', tip: i === 0 ? '시작 자세(또는 반복할 때는 마지막 자세)에서 이 자세로 옮겨 가는 시간' : '앞 자세에서 이 자세로 옮겨 가는 시간' }, '이동', num(p.move, (v) => { p.move = Math.max(0, v); persist(); sumUp(); }, { step: 0.1, min: 0, width: '58px' }), 's'),
+            h('label', { class: 'pose-f', tip: '이 자세에 머무는 시간' }, '머묾', num(p.hold, (v) => { p.hold = Math.max(0, v); persist(); sumUp(); }, { step: 0.1, min: 0, width: '58px' }), 's'),
+            select((Object.keys(EASE_LABEL) as Ease[]).map((e) => ({ value: e, label: EASE_LABEL[e] })), p.ease, (v) => { p.ease = v; persist(); }),
+            h('span', { class: 'pose-btns' },
+              iconBtn('↑', '앞으로', () => move(i, -1)), iconBtn('↓', '뒤로', () => move(i, 1)),
+              iconBtn('⧉', '복제', () => { s.poses.splice(i + 1, 0, { ...p, name: p.name + ' 복사', v: [...p.v] }); bSel = i + 1; persist(); render(); }),
+              iconBtn('🗑', '삭제', () => { s.poses.splice(i, 1); if (bSel === i) bSel = -1; else if (bSel > i) bSel--; persist(); render(); })));
+          row.onclick = (e) => { if (/^(INPUT|SELECT|OPTION|BUTTON)$/.test((e.target as HTMLElement).tagName)) return; selectPose(i); };
+          list.appendChild(row);
+        });
+        sumUp();
+        editing.textContent = bSel >= 0 ? `✏ 「${s.poses[bSel].name}」 편집 중 — 슬라이더를 움직이면 이 자세가 바뀝니다. 목록에서 다시 클릭하면 편집을 끝냅니다.`
+          : '슬라이더로 자세를 잡은 뒤 「+ 현재 자세 추가」. 목록의 자세를 클릭하면 불러와서 고칠 수 있습니다.';
+        editing.classList.toggle('on', bSel >= 0);
+      };
+      const sumUp = () => {
+        const sec = s.poses.reduce((a, p) => a + p.move + p.hold, 0);
+        total.textContent = s.poses.length ? `${s.loop ? '한 바퀴' : '전체'} ${sec.toFixed(1)}초` : '';
+      };
+      const addPose = () => {
+        s.poses.push({ name: `자세 ${s.poses.length + 1}`, move: 1, hold: 0.5, ease: 'smooth', v: Array.from(view.data!.ctrl.subarray(0, m.nu) as Float64Array) });
+        bSel = -1; persist(); render();
+        toast(`자세 ${s.poses.length} 을(를) 추가했습니다`, 'ok', 1200);
+      };
+
+      // --- 키보드 매핑 ---
+      const keyRows = h('div', { class: 'key-rows' });
+      const keySum = h('div', { class: 'muted small' });
+      const renderKeys = () => {
+        clear(keyRows);
+        if (!s.keys.length) keyRows.appendChild(h('p', { class: 'muted small' }, '아직 없습니다. ', h('b', null, '+ 키 추가'), '로 키와 액추에이터를 짝지으세요. 예: W → 왼쪽 바퀴 +1, W → 오른쪽 바퀴 +1'));
+        s.keys.forEach((k, i) => {
+          const cap = h('input', { class: 'input key-cap', value: k.key ? keyLabel(k.key) : '', placeholder: '키', readonly: '', tip: '클릭한 뒤 쓸 키를 누르세요 (Esc: 취소)' }) as HTMLInputElement;
+          const warnFor = () => { const r = RESERVED[k.key]; cap.classList.toggle('warn', !!r); cap.title = r ? `플레이그라운드 단축키(${r})와 겹칩니다` : ''; };
+          cap.onkeydown = (e) => {
+            e.preventDefault(); e.stopPropagation();
+            const key = e.key.toLowerCase();
+            if (key === 'escape' || key === 'tab') { cap.blur(); return; }
+            k.key = key; cap.value = keyLabel(key); warnFor(); persist(); keySum.textContent = summary(); cap.blur();
+          };
+          warnFor();
+          const lo = m.actuator_ctrllimited[k.act] ? m.actuator_ctrlrange[2 * k.act] : -1, hi = m.actuator_ctrllimited[k.act] ? m.actuator_ctrlrange[2 * k.act + 1] : 1;
+          keyRows.appendChild(h('div', { class: 'key-row' }, cap,
+            select(s.acts.map((_, j) => ({ value: String(j), label: names.actuator(j) })), String(k.act), (v) => { k.act = +v; k.v = (k.v < 0 ? -1 : 1) * keyStep(k.act); persist(); renderKeys(); }),
+            select((Object.keys(KEY_MODE_LABEL) as KeyMode[]).map((x) => ({ value: x, label: KEY_MODE_LABEL[x] })), k.mode, (v) => { k.mode = v; persist(); keySum.textContent = summary(); }),
+            h('span', { class: 'key-v', tip: `더할 값 (이 액추에이터 범위 ${fmt(lo)} ~ ${fmt(hi)})` }, num(k.v, (v) => { k.v = v; persist(); keySum.textContent = summary(); }, { step: (hi - lo) / 20 || 0.05, width: '70px' })),
+            iconBtn('🗑', '삭제', () => { s.keys.splice(i, 1); persist(); renderKeys(); })));
+        });
+        keySum.textContent = summary();
+      };
+      /** 키 한 줄의 기본 값: 액추에이터 범위의 1/4 (범위가 없으면 0.5) */
+      const keyStep = (j: number) => { const span = m.actuator_ctrllimited[j] ? m.actuator_ctrlrange[2 * j + 1] - m.actuator_ctrlrange[2 * j] : 2; return Math.round(span / 4 * 1e4) / 1e4 || 0.5; };
+      const summary = () => { const t = keysText(s, (a) => names.actuator(s.acts.indexOf(a))); return t ? '⌨ ' + t : ''; };
+      const addKey = () => {
+        s.keys.push({ key: '', act: 0, mode: 'hold', v: keyStep(0) });
+        persist(); renderKeys();
+        (keyRows.querySelector('.key-row:last-child .key-cap') as HTMLInputElement | null)?.focus();
+      };
+
+      // --- 실행·내보내기 ---
+      const nameIn = h('input', { class: 'input', value: s.name, style: 'width:140px', tip: '동작 이름 (내 스크립트로 저장할 때 버튼 이름)' }) as HTMLInputElement;
+      nameIn.onchange = () => { s.name = nameIn.value.trim() || '내 동작'; persist(); };
+      const ready = () => { if (!s.poses.length && !s.keys.some((k) => k.key)) { toast('자세나 키를 하나 이상 추가하세요', 'warn'); return false; } return true; };
+      const runIt = () => { if (!ready()) return; bSel = -1; render(); startScript(generate(s), s.name, 'build', 'build'); };
+      const toTab = () => {
+        const code = generate(s);
+        writeDraft(code); showInTab(code, KIND_LABEL.build + s.name); showTab('script');
+        toast('스크립트 탭에 코드를 넣었습니다 — 직접 고쳐서 ▶ 적용할 수 있습니다', 'ok', 2500);
+      };
+      const saveMine = async () => {
+        if (!ready()) return;
+        const n = await promptDlg('내 스크립트로 저장', '파일 이름 (scripts/ 폴더에 저장 — 제어 탭의 "내 스크립트" 버튼으로 실행)', s.name.replace(/[^\w가-힣-]+/g, '_'));
+        if (!n) return;
+        const path = 'scripts/' + n.replace(/\.js$/i, '') + '.js';
+        s.name = nameIn.value = n.replace(/\.js$/i, ''); persist();
+        workspace.writeFile(path, generate(s), true);
+        workspace.emit('script');
+        toast(`${path} 에 저장했습니다`, 'ok', 2500);
+      };
+      const loadSel = h('select', { class: 'input', tip: '동작 만들기로 만든 스크립트를 다시 열어 고칩니다' }) as HTMLSelectElement;
+      const fillLoad = () => {
+        clear(loadSel);
+        loadSel.appendChild(h('option', { value: '' }, '불러오기…'));
+        for (const sc of myScripts()) if (isBuilderCode(sc.code)) loadSel.appendChild(h('option', { value: 'f:' + sc.path }, '📜 ' + sc.name));
+        const cur = tabEd?.value ?? readDrafts()[draftKey()];
+        if (cur && isBuilderCode(cur)) loadSel.appendChild(h('option', { value: 'tab' }, '✏ 스크립트 탭의 코드'));
+        if (loadSel.options.length === 1) loadSel.appendChild(h('option', { value: '', disabled: true }, '(동작 만들기로 만든 스크립트가 없습니다)'));
+      };
+      loadSel.onfocus = fillLoad;
+      loadSel.onchange = () => {
+        const v = loadSel.value; loadSel.value = '';
+        if (!v) return;
+        const code = v === 'tab' ? (tabEd?.value ?? readDrafts()[draftKey()] ?? '') : workspace.readText(v.slice(2));
+        try {
+          const r = remap(parse(code), actIds(), (j) => view.data!.ctrl[j]);
+          Object.assign(s, r.state); bSel = -1; persist(); rebuild();
+          toast(r.dropped ? `불러왔습니다 — 이 모델에 없는 액추에이터 ${r.dropped}개는 뺐습니다` : '불러왔습니다', r.dropped ? 'warn' : 'ok', 3000);
+        } catch (e: any) { toast('불러오지 못했습니다: ' + e.message, 'error', 4000); }
+      };
+      fillLoad();
+      const clearAll = async () => {
+        if (!(await confirmDlg('새로 시작', '지금 만든 자세와 키 설정을 모두 지웁니다. (저장한 내 스크립트는 그대로)', '지우기', true))) return;
+        bState = emptyState(actIds()); bSel = -1; saveBuild(bState); rebuild();
+      };
+
+      const undoBtn = h('button', { class: 'btn small', tip: 'AI 가 적용하기 전 상태로 되돌립니다', style: bUndo ? '' : 'display:none', onclick: () => { if (!bUndo) return; Object.assign(s, bUndo); bUndo = null; bSel = -1; persist(); rebuild(); } }, '↶ 되돌리기');
+      const checkJson = async (blk: string): Promise<string | null> => {
+        let st: BuilderState;
+        try { st = fromJson(JSON.parse(blk), actIds()); } catch (e: any) { return 'JSON 형식 오류: ' + e.message; }
+        const bad: string[] = [];
+        st.poses.forEach((p, i) => p.v.forEach((v, j) => {
+          if (m.actuator_ctrllimited[j] && (v < m.actuator_ctrlrange[2 * j] - 1e-6 || v > m.actuator_ctrlrange[2 * j + 1] + 1e-6)) bad.push(`poses[${i}].v[${j}] (${names.actuator(j)}) = ${v} 이 ctrlrange ${fmt(m.actuator_ctrlrange[2 * j])} ~ ${fmt(m.actuator_ctrlrange[2 * j + 1])} 밖입니다`);
+        }));
+        if (bad.length) return bad.slice(0, 6).join('\n');
+        return dryRun(generate(st), Math.min(8, Math.max(3, st.poses.reduce((a, p) => a + p.move + p.hold, 0))));
+      };
+      const applyJson = (blk: string, run: boolean) => {
+        let st: BuilderState;
+        try { st = fromJson(JSON.parse(blk), actIds()); } catch (e: any) { toast('적용하지 못했습니다: ' + e.message, 'error', 5000); return; }
+        bUndo = JSON.parse(JSON.stringify(s));
+        Object.assign(s, st); bSel = -1; persist();
+        if (run) startScript(generate(s), s.name, 'build', 'build');
+        rebuild();
+        toast(`「${s.name}」 — 자세 ${s.poses.length}개, 키 ${s.keys.length}개를 적용했습니다`, 'ok', 2500);
+      };
+      const box = h('div', null,
+        panel('🧩 동작 만들기', 'playground-builder',
+          h('p', { class: 'small muted' }, '코드 없이 자세를 순서대로 쌓고 키보드를 짝지어 동작을 만듭니다. 만든 동작은 스크립트 코드로 바뀌어 실행·저장됩니다.'),
+          h('div', { class: 'row gap wrap' },
+            h('button', { class: 'btn primary small', tip: '리셋한 뒤 만든 동작을 실행합니다', onclick: runIt }, '▶ 실행'),
+            h('button', { class: 'btn small', onclick: () => { if (active?.kind === 'build') stopScript(); } }, '■ 정지'),
+            nameIn,
+            h('button', { class: 'btn small', tip: '워크스페이스 scripts/ 폴더에 저장 — 제어 탭 "내 스크립트" 버튼으로 실행, MJCF 에디터에서 편집', onclick: saveMine }, '💾 내 스크립트로 저장'),
+            h('button', { class: 'btn small', tip: '만든 코드를 스크립트 탭에 띄워 직접 고칩니다', onclick: toTab }, '📝 코드 보기'),
+            loadSel,
+            h('button', { class: 'btn small', onclick: clearAll }, '새로 시작'), undoBtn)),
+        panel('🤖 AI로 만들기 (Claude Code)', 'playground-ai',
+          aiChat({ mode: 'builder', key: 'b:' + draftKey(), examples: AI_BUILD_EX, check: checkJson, apply: applyJson,
+            context: () => modelContext() + '\n\n## 동작 만들기의 지금 상태 (ACTS = 액추에이터 번호 순서, v 배열도 이 순서)\n```json\n' + JSON.stringify({ name: s.name, loop: s.loop, smooth: s.smooth, poses: s.poses, keys: s.keys }) + '\n```' })),
+        panel('1. 자세 타임라인', 'playground-builder',
+          grid, editing,
+          h('div', { class: 'row gap wrap' },
+            h('button', { class: 'btn small primary', onclick: addPose }, '+ 현재 자세 추가'),
+            checkbox('반복', s.loop, (v) => { s.loop = v; persist(); sumUp(); }, '마지막 자세 다음에 첫 자세로 돌아가 계속 반복합니다'),
+            total),
+          list),
+        panel('2. 키보드 매핑', 'playground-builder',
+          h('p', { class: 'small muted' }, '실행 중에 3D 화면을 한 번 클릭한 뒤 키를 누르세요. 키 값은 타임라인 값(자세가 없으면 시작 값)에 더해집니다. 같은 키를 여러 줄에 쓰면 한 키로 여러 액추에이터를 움직입니다.'),
+          keyRows,
+          h('div', { class: 'row gap wrap' },
+            h('button', { class: 'btn small', onclick: addKey }, '+ 키 추가'),
+            h('label', { class: 'pose-f', tip: "'누르는 동안' 값이 목표에 다가가는 시간상수. 작을수록 즉각, 클수록 부드럽게" }, '반응', num(s.smooth, (v) => { s.smooth = Math.max(0.01, v); persist(); }, { step: 0.05, min: 0.01, width: '58px' }), 's')),
+          keySum));
+      render(); renderKeys();
+      let nowI = -2;
+      bUI = {
+        sync: syncSl,
+        now: (i) => { if (i === nowI) return; nowI = i; list.querySelectorAll<HTMLElement>('.pose-row').forEach((r) => r.classList.toggle('now', +r.dataset.i! === i)); },
+      };
+      return box;
+    };
 
     // ---------- record ----------
     const buildRec = () => {
@@ -544,7 +1006,12 @@ export const playgroundPage: Page = {
         chart.draw();
       }
       if (activeTab === 'state' && frameN % 4 === 0) for (const s of stateEls) s.el.textContent = s.get(d);
+      if (activeTab === 'ground' && feetUI && frameN % 8 === 0) feetUI();
       if (activeTab === 'ctrl' && script && frameN % 3 === 0) syncCtrl();
+      if (activeTab === 'build' && bUI && frameN % 3 === 0) {
+        if (script) bUI.sync();
+        bUI.now(active?.kind === 'build' && bState ? poseAt(bState, d.time) : -1);
+      }
       if (activeTab === 'rec' && recInfo && recording && frameN % 15 === 0) recInfo.textContent = `녹화 중… ${recording.length}행`;
     });
 
@@ -552,7 +1019,8 @@ export const playgroundPage: Page = {
       clear(msg);
       tabCache.clear();
       tabEd = null; tabSrc = null;
-      const r = compileWorkspace();
+      bState = null; bSel = -1; bUI = null; bUndo = null; feetUI = null;
+      const r = compileWithTerrain();
       if (r.error) { msg.appendChild(errorBanner(r.error)); view.setModel(null); model = null; clear(tabsBody); return; }
       const wasRunning = view.running;
       view.setModel(r.model, keepCam);

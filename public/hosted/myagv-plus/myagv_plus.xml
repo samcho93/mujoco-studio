@@ -1,0 +1,344 @@
+<mujoco model="myagv_plus">
+  <compiler angle="radian" meshdir="assets" />
+  <asset>
+    <mesh name="base_link_base_inner" file="base_link_base_inner.stl" />
+    <mesh name="base_link_base_panel" file="base_link_base_panel.stl" />
+    <mesh name="base_link_base_top" file="base_link_base_top.stl" />
+    <mesh name="base_link_base_shell" file="base_link_base_shell.stl" />
+    <mesh name="wheel_fl_hub" file="wheel_fl_hub.stl" />
+    <mesh name="wheel_fl_rollers" file="wheel_fl_rollers.stl" />
+    <mesh name="wheel_fr_hub" file="wheel_fr_hub.stl" />
+    <mesh name="wheel_fr_rollers" file="wheel_fr_rollers.stl" />
+    <mesh name="wheel_rl_hub" file="wheel_rl_hub.stl" />
+    <mesh name="wheel_rl_rollers" file="wheel_rl_rollers.stl" />
+    <mesh name="wheel_rr_hub" file="wheel_rr_hub.stl" />
+    <mesh name="wheel_rr_rollers" file="wheel_rr_rollers.stl" />
+  </asset>
+  <worldbody>
+    <body name="base_link" pos="0 0 0.041">
+      <inertial pos="0 0 0.02" quat="0 0.707107 0 0.707107" mass="4" diaginertia="0.05 0.042 0.0185" />
+      <freejoint name="root" />
+      <geom size="0.166 0.1 0.0625" pos="0 0 0.03" type="box" group="3" contype="4" conaffinity="1" />
+      <body name="wheel_fl" pos="0.117 0.101 0">
+        <inertial pos="0 0 0" quat="0.707107 0 0 0.707107" mass="0.2" diaginertia="0.00016 0.0001 0.0001" />
+        <joint name="wheel_fl_joint" axis="0 1 0" damping="0.01" armature="0.002" />
+        <geom name="wheel_fl_hub" type="mesh" mesh="wheel_fl_hub" rgba="0.7216 0.749 0.7882 1" contype="0" conaffinity="0" group="2" density="0" />
+        <geom name="wheel_fl_rollers" type="mesh" mesh="wheel_fl_rollers" rgba="0.1294 0.1294 0.1412 1" contype="0" conaffinity="0" group="2" density="0" />
+        <body name="fl_roller0" pos="0.028 -0.000141882 0">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fl_roller0" axis="0 0.707107 -0.707107" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0 -0.01147 0.01147 0 0.01147 -0.01147" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fl_roller1" pos="0.0242487 -0.000141882 0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fl_roller1" axis="0.353553 0.707107 -0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.005735 -0.01147 0.00993331 0.005735 0.01147 -0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fl_roller2" pos="0.014 -0.000141882 0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fl_roller2" axis="0.612372 0.707107 -0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.00993331 -0.01147 0.005735 0.00993331 0.01147 -0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fl_roller3" pos="1.71451e-18 -0.000141882 0.028">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fl_roller3" axis="0.707107 0.707107 -4.32978e-17" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.01147 -0.01147 7.02335e-19 0.01147 0.01147 -7.02335e-19" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fl_roller4" pos="-0.014 -0.000141882 0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fl_roller4" axis="0.612372 0.707107 0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.00993331 -0.01147 -0.005735 0.00993331 0.01147 0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fl_roller5" pos="-0.0242487 -0.000141882 0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fl_roller5" axis="0.353553 0.707107 0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.005735 -0.01147 -0.00993331 0.005735 0.01147 0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fl_roller6" pos="-0.028 -0.000141882 3.42901e-18">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fl_roller6" axis="8.65956e-17 0.707107 0.707107" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-1.40467e-18 -0.01147 -0.01147 1.40467e-18 0.01147 0.01147" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fl_roller7" pos="-0.0242487 -0.000141882 -0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fl_roller7" axis="-0.353553 0.707107 0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.005735 -0.01147 -0.00993331 -0.005735 0.01147 0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fl_roller8" pos="-0.014 -0.000141882 -0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fl_roller8" axis="-0.612372 0.707107 0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.00993331 -0.01147 -0.005735 -0.00993331 0.01147 0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fl_roller9" pos="-5.14352e-18 -0.000141882 -0.028">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fl_roller9" axis="-0.707107 0.707107 1.29893e-16" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.01147 -0.01147 -2.107e-18 -0.01147 0.01147 2.107e-18" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fl_roller10" pos="0.014 -0.000141882 -0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fl_roller10" axis="-0.612372 0.707107 -0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.00993331 -0.01147 0.005735 -0.00993331 0.01147 -0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fl_roller11" pos="0.0242487 -0.000141882 -0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fl_roller11" axis="-0.353553 0.707107 -0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.005735 -0.01147 0.00993331 -0.005735 0.01147 -0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+      </body>
+      <body name="wheel_fr" pos="0.117 -0.101 0">
+        <inertial pos="0 0 0" quat="0.707107 0 0 0.707107" mass="0.2" diaginertia="0.00016 0.0001 0.0001" />
+        <joint name="wheel_fr_joint" axis="0 1 0" damping="0.01" armature="0.002" />
+        <geom name="wheel_fr_hub" type="mesh" mesh="wheel_fr_hub" rgba="0.7216 0.749 0.7882 1" contype="0" conaffinity="0" group="2" density="0" />
+        <geom name="wheel_fr_rollers" type="mesh" mesh="wheel_fr_rollers" rgba="0.1294 0.1294 0.1412 1" contype="0" conaffinity="0" group="2" density="0" />
+        <body name="fr_roller0" pos="0.028 7.49795e-06 0">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fr_roller0" axis="0 0.707107 0.707107" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0 -0.01147 -0.01147 0 0.01147 0.01147" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fr_roller1" pos="0.0242487 7.49795e-06 0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fr_roller1" axis="-0.353553 0.707107 0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.005735 -0.01147 -0.00993331 -0.005735 0.01147 0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fr_roller2" pos="0.014 7.49795e-06 0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fr_roller2" axis="-0.612372 0.707107 0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.00993331 -0.01147 -0.005735 -0.00993331 0.01147 0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fr_roller3" pos="1.71451e-18 7.49795e-06 0.028">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fr_roller3" axis="-0.707107 0.707107 4.32978e-17" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.01147 -0.01147 -7.02335e-19 -0.01147 0.01147 7.02335e-19" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fr_roller4" pos="-0.014 7.49795e-06 0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fr_roller4" axis="-0.612372 0.707107 -0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.00993331 -0.01147 0.005735 -0.00993331 0.01147 -0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fr_roller5" pos="-0.0242487 7.49795e-06 0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fr_roller5" axis="-0.353553 0.707107 -0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.005735 -0.01147 0.00993331 -0.005735 0.01147 -0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fr_roller6" pos="-0.028 7.49795e-06 3.42901e-18">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fr_roller6" axis="-8.65956e-17 0.707107 -0.707107" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="1.40467e-18 -0.01147 0.01147 -1.40467e-18 0.01147 -0.01147" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fr_roller7" pos="-0.0242487 7.49795e-06 -0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fr_roller7" axis="0.353553 0.707107 -0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.005735 -0.01147 0.00993331 0.005735 0.01147 -0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fr_roller8" pos="-0.014 7.49795e-06 -0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fr_roller8" axis="0.612372 0.707107 -0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.00993331 -0.01147 0.005735 0.00993331 0.01147 -0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fr_roller9" pos="-5.14352e-18 7.49795e-06 -0.028">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fr_roller9" axis="0.707107 0.707107 -1.29893e-16" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.01147 -0.01147 2.107e-18 0.01147 0.01147 -2.107e-18" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fr_roller10" pos="0.014 7.49795e-06 -0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fr_roller10" axis="0.612372 0.707107 0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.00993331 -0.01147 -0.005735 0.00993331 0.01147 0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="fr_roller11" pos="0.0242487 7.49795e-06 -0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="fr_roller11" axis="0.353553 0.707107 0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.005735 -0.01147 -0.00993331 0.005735 0.01147 0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+      </body>
+      <body name="wheel_rl" pos="-0.117 0.101 0">
+        <inertial pos="0 0 0" quat="0.707107 0 0 0.707107" mass="0.2" diaginertia="0.00016 0.0001 0.0001" />
+        <joint name="wheel_rl_joint" axis="0 1 0" damping="0.01" armature="0.002" />
+        <geom name="wheel_rl_hub" type="mesh" mesh="wheel_rl_hub" rgba="0.7216 0.749 0.7882 1" contype="0" conaffinity="0" group="2" density="0" />
+        <geom name="wheel_rl_rollers" type="mesh" mesh="wheel_rl_rollers" rgba="0.1294 0.1294 0.1412 1" contype="0" conaffinity="0" group="2" density="0" />
+        <body name="rl_roller0" pos="0.028 0.000114275 0">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rl_roller0" axis="0 0.707107 0.707107" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0 -0.01147 -0.01147 0 0.01147 0.01147" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rl_roller1" pos="0.0242487 0.000114275 0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rl_roller1" axis="-0.353553 0.707107 0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.005735 -0.01147 -0.00993331 -0.005735 0.01147 0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rl_roller2" pos="0.014 0.000114275 0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rl_roller2" axis="-0.612372 0.707107 0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.00993331 -0.01147 -0.005735 -0.00993331 0.01147 0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rl_roller3" pos="1.71451e-18 0.000114275 0.028">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rl_roller3" axis="-0.707107 0.707107 4.32978e-17" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.01147 -0.01147 -7.02335e-19 -0.01147 0.01147 7.02335e-19" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rl_roller4" pos="-0.014 0.000114275 0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rl_roller4" axis="-0.612372 0.707107 -0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.00993331 -0.01147 0.005735 -0.00993331 0.01147 -0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rl_roller5" pos="-0.0242487 0.000114275 0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rl_roller5" axis="-0.353553 0.707107 -0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.005735 -0.01147 0.00993331 -0.005735 0.01147 -0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rl_roller6" pos="-0.028 0.000114275 3.42901e-18">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rl_roller6" axis="-8.65956e-17 0.707107 -0.707107" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="1.40467e-18 -0.01147 0.01147 -1.40467e-18 0.01147 -0.01147" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rl_roller7" pos="-0.0242487 0.000114275 -0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rl_roller7" axis="0.353553 0.707107 -0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.005735 -0.01147 0.00993331 0.005735 0.01147 -0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rl_roller8" pos="-0.014 0.000114275 -0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rl_roller8" axis="0.612372 0.707107 -0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.00993331 -0.01147 0.005735 0.00993331 0.01147 -0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rl_roller9" pos="-5.14352e-18 0.000114275 -0.028">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rl_roller9" axis="0.707107 0.707107 -1.29893e-16" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.01147 -0.01147 2.107e-18 0.01147 0.01147 -2.107e-18" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rl_roller10" pos="0.014 0.000114275 -0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rl_roller10" axis="0.612372 0.707107 0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.00993331 -0.01147 -0.005735 0.00993331 0.01147 0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rl_roller11" pos="0.0242487 0.000114275 -0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rl_roller11" axis="0.353553 0.707107 0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.005735 -0.01147 -0.00993331 0.005735 0.01147 0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+      </body>
+      <body name="wheel_rr" pos="-0.117 -0.101 0">
+        <inertial pos="0 0 0" quat="0.707107 0 0 0.707107" mass="0.2" diaginertia="0.00016 0.0001 0.0001" />
+        <joint name="wheel_rr_joint" axis="0 1 0" damping="0.01" armature="0.002" />
+        <geom name="wheel_rr_hub" type="mesh" mesh="wheel_rr_hub" rgba="0.7216 0.749 0.7882 1" contype="0" conaffinity="0" group="2" density="0" />
+        <geom name="wheel_rr_rollers" type="mesh" mesh="wheel_rr_rollers" rgba="0.1294 0.1294 0.1412 1" contype="0" conaffinity="0" group="2" density="0" />
+        <body name="rr_roller0" pos="0.028 -9.82614e-05 0">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rr_roller0" axis="0 0.707107 -0.707107" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0 -0.01147 0.01147 0 0.01147 -0.01147" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rr_roller1" pos="0.0242487 -9.82614e-05 0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rr_roller1" axis="0.353553 0.707107 -0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.005735 -0.01147 0.00993331 0.005735 0.01147 -0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rr_roller2" pos="0.014 -9.82614e-05 0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rr_roller2" axis="0.612372 0.707107 -0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.00993331 -0.01147 0.005735 0.00993331 0.01147 -0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rr_roller3" pos="1.71451e-18 -9.82614e-05 0.028">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rr_roller3" axis="0.707107 0.707107 -4.32978e-17" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.01147 -0.01147 7.02335e-19 0.01147 0.01147 -7.02335e-19" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rr_roller4" pos="-0.014 -9.82614e-05 0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rr_roller4" axis="0.612372 0.707107 0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.00993331 -0.01147 -0.005735 0.00993331 0.01147 0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rr_roller5" pos="-0.0242487 -9.82614e-05 0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rr_roller5" axis="0.353553 0.707107 0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-0.005735 -0.01147 -0.00993331 0.005735 0.01147 0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rr_roller6" pos="-0.028 -9.82614e-05 3.42901e-18">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rr_roller6" axis="8.65956e-17 0.707107 0.707107" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="-1.40467e-18 -0.01147 -0.01147 1.40467e-18 0.01147 0.01147" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rr_roller7" pos="-0.0242487 -9.82614e-05 -0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rr_roller7" axis="-0.353553 0.707107 0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.005735 -0.01147 -0.00993331 -0.005735 0.01147 0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rr_roller8" pos="-0.014 -9.82614e-05 -0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rr_roller8" axis="-0.612372 0.707107 0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.00993331 -0.01147 -0.005735 -0.00993331 0.01147 0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rr_roller9" pos="-5.14352e-18 -9.82614e-05 -0.028">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rr_roller9" axis="-0.707107 0.707107 1.29893e-16" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.01147 -0.01147 -2.107e-18 -0.01147 0.01147 2.107e-18" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rr_roller10" pos="0.014 -9.82614e-05 -0.0242487">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rr_roller10" axis="-0.612372 0.707107 -0.353553" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.00993331 -0.01147 0.005735 -0.00993331 0.01147 -0.005735" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+        <body name="rr_roller11" pos="0.0242487 -9.82614e-05 -0.014">
+          <inertial pos="0 0 0" mass="0.004" diaginertia="2e-7 2e-7 2e-7" />
+          <joint name="rr_roller11" axis="-0.353553 0.707107 -0.612372" damping="0.00002" armature="1e-6" />
+          <geom type="capsule" size="0.0120" fromto="0.005735 -0.01147 0.00993331 -0.005735 0.01147 -0.00993331" group="3" contype="2" conaffinity="1" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 0.5" />
+        </body>
+      </body>
+      <body name="laser_frame" pos="0.076 0 0.07" quat="1.32679e-06 0 0 1">
+        <geom size="0.034 0.014" pos="0 0 -0.004" type="cylinder" contype="0" conaffinity="0" group="2" rgba="0.12 0.14 0.18 1" density="0" />
+      </body>
+      <body name="camera_link" pos="0.16 0 0.033">
+        <geom size="0.008 0.002" pos="0.002 0 0" quat="0.707105 0 0.707108 0" type="cylinder" contype="0" conaffinity="0" group="2" rgba="0.05 0.05 0.06 1" density="0" />
+        <camera name="front_camera" xyaxes="0 -1 0 0 0 1" fovy="70" />
+      </body>
+      <body name="imu_link" quat="1.76038e-12 1.32679e-06 1.32679e-06 -1" pos="0 0 -0.04">
+        <geom size="0.0125 0.0125 0.002" pos="0 0 0.002" type="box" contype="0" conaffinity="0" group="2" rgba="0.18 0.52 0.33 1" density="0" />
+      </body>
+      <geom name="base_link_base_inner" type="mesh" mesh="base_link_base_inner" rgba="0.451 0.4784 0.5216 1" contype="0" conaffinity="0" group="2" density="0" />
+      <geom name="base_link_base_panel" type="mesh" mesh="base_link_base_panel" rgba="0.102 0.1098 0.1216 1" contype="0" conaffinity="0" group="2" density="0" />
+      <geom name="base_link_base_top" type="mesh" mesh="base_link_base_top" rgba="0.1608 0.1686 0.1882 1" contype="0" conaffinity="0" group="2" density="0" />
+      <geom name="base_link_base_shell" type="mesh" mesh="base_link_base_shell" rgba="0.8784 0.8902 0.9098 1" contype="0" conaffinity="0" group="2" density="0" />
+      <site name="imu" size="0.006" group="4" />
+      <site name="lidar_p0" pos="0 0 0.11" quat="0.707107 0 0.707107 0" size="0.004" group="4" rgba="1 0.2 0.2 0.6" />
+      <site name="lidar_p20" pos="0 0 0.11" quat="0.696364 -0.122788 0.696364 0.122788" size="0.004" group="4" rgba="1 0.2 0.2 0.6" />
+      <site name="lidar_m20" pos="0 -0 0.11" quat="0.696364 0.122788 0.696364 -0.122788" size="0.004" group="4" rgba="1 0.2 0.2 0.6" />
+      <site name="lidar_p40" pos="0 0 0.11" quat="0.664463 -0.241845 0.664463 0.241845" size="0.004" group="4" rgba="1 0.2 0.2 0.6" />
+      <site name="lidar_m40" pos="0 -0 0.11" quat="0.664463 0.241845 0.664463 -0.241845" size="0.004" group="4" rgba="1 0.2 0.2 0.6" />
+      <site name="lidar_p60" pos="0 0 0.11" quat="0.612372 -0.353553 0.612372 0.353553" size="0.004" group="4" rgba="1 0.2 0.2 0.6" />
+      <site name="lidar_m60" pos="0 -0 0.11" quat="0.612372 0.353553 0.612372 -0.353553" size="0.004" group="4" rgba="1 0.2 0.2 0.6" />
+      <site name="lidar_p90" pos="0 0 0.11" quat="0.5 -0.5 0.5 0.5" size="0.004" group="4" rgba="1 0.2 0.2 0.6" />
+      <site name="lidar_m90" pos="0 -0 0.11" quat="0.5 0.5 0.5 -0.5" size="0.004" group="4" rgba="1 0.2 0.2 0.6" />
+      <site name="lidar_p135" pos="-0 0 0.11" quat="0.270598 -0.653281 0.270598 0.653281" size="0.004" group="4" rgba="1 0.2 0.2 0.6" />
+      <site name="lidar_m135" pos="-0 -0 0.11" quat="0.270598 0.653281 0.270598 -0.653281" size="0.004" group="4" rgba="1 0.2 0.2 0.6" />
+      <site name="lidar_p180" pos="-0 0 0.11" quat="4.32978e-17 -0.707107 4.32978e-17 0.707107" size="0.004" group="4" rgba="1 0.2 0.2 0.6" />
+    </body>
+  </worldbody>
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="5" />
+  <actuator>
+    <velocity name="wheel_fl" joint="wheel_fl_joint" kv="0.25" ctrlrange="-20 20" forcerange="-1.2 1.2" />
+    <velocity name="wheel_fr" joint="wheel_fr_joint" kv="0.25" ctrlrange="-20 20" forcerange="-1.2 1.2" />
+    <velocity name="wheel_rl" joint="wheel_rl_joint" kv="0.25" ctrlrange="-20 20" forcerange="-1.2 1.2" />
+    <velocity name="wheel_rr" joint="wheel_rr_joint" kv="0.25" ctrlrange="-20 20" forcerange="-1.2 1.2" />
+  </actuator>
+  <sensor>
+    <gyro name="imu_gyro" site="imu" />
+    <accelerometer name="imu_accel" site="imu" />
+    <framequat name="imu_quat" objtype="site" objname="imu" />
+    <velocimeter name="body_vel" site="imu" />
+    <jointvel name="wheel_fl_speed" joint="wheel_fl_joint" />
+    <jointvel name="wheel_fr_speed" joint="wheel_fr_joint" />
+    <jointvel name="wheel_rl_speed" joint="wheel_rl_joint" />
+    <jointvel name="wheel_rr_speed" joint="wheel_rr_joint" />
+    <rangefinder name="lidar_p0" site="lidar_p0" cutoff="4" />
+    <rangefinder name="lidar_p20" site="lidar_p20" cutoff="4" />
+    <rangefinder name="lidar_m20" site="lidar_m20" cutoff="4" />
+    <rangefinder name="lidar_p40" site="lidar_p40" cutoff="4" />
+    <rangefinder name="lidar_m40" site="lidar_m40" cutoff="4" />
+    <rangefinder name="lidar_p60" site="lidar_p60" cutoff="4" />
+    <rangefinder name="lidar_m60" site="lidar_m60" cutoff="4" />
+    <rangefinder name="lidar_p90" site="lidar_p90" cutoff="4" />
+    <rangefinder name="lidar_m90" site="lidar_m90" cutoff="4" />
+    <rangefinder name="lidar_p135" site="lidar_p135" cutoff="4" />
+    <rangefinder name="lidar_m135" site="lidar_m135" cutoff="4" />
+    <rangefinder name="lidar_p180" site="lidar_p180" cutoff="4" />
+  </sensor>
+</mujoco>

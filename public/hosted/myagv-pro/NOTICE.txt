@@ -1,0 +1,5 @@
+myAGV Pro model converted from agv_pro.urdf (studyMyAGVPro course repository, https://github.com/samcho93/studyMyAGVPro),
+itself expanded from elephantrobotics/agv_pro_ros2 agv_pro_gazebo (BSD 3-Clause, Copyright (c) 2024, Elephant Robotics),
+with MuJoCo's URDF importer.
+Meshes decimated and split per material. Added: free joint, mecanum wheels as 12 passive 45-degree rollers each,
+wheel velocity actuators, IMU / wheel-speed sensors, 8-ray rangefinder "LiDAR", obstacle scene.

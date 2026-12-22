@@ -1,0 +1,3 @@
+SO-ARM101 (SO-101) model converted from so101_new_calib.urdf (TheRobotStudio SO-ARM100 project, Apache-2.0;
+copy in studySOArm101 / webURDF examples) with MuJoCo's URDF importer. Meshes decimated.
+Added: STS3215-like position servos (kp 18, force limit 3.35 N·m), TCP site, joint sensors, cubes and a tray.

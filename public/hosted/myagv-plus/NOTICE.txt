@@ -1,0 +1,4 @@
+myAGV Plus model converted from myagv_plus.urdf (studyMyAGVPlus course repository, https://github.com/samcho93/studyMyAGVPlus;
+meshes made from the Elephant Robotics public CAD file AGVplus.STEP) with MuJoCo's URDF importer.
+Meshes decimated and split per material. Added: free joint, mecanum wheels as 12 passive 45-degree rollers each,
+wheel velocity actuators, IMU / wheel-speed sensors, 8-ray rangefinder "LiDAR", obstacle scene.

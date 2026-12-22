@@ -1,0 +1,4 @@
+WonderDuck MJCF from samcho93/webWonderDuck (Apache-2.0), itself from Hiwonder/wonderduck_rl (Apache-2.0).
+Meshes: Hiwonder/wonderduck_rl, CC BY-NC-SA 4.0 (c) Hiwonder - decimated and converted (modified).
+Changes: torque motors -> position servos (kp 2.5 N·m/rad, kv 0.06, force limit 1.2 N·m), home keyframe,
+meshes decimated to ~3000 faces and converted to STL, floor scene added.

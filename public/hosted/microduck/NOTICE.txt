@@ -1,0 +1,4 @@
+microDuck MJCF from samcho93/webMicroDuck (Apache-2.0), itself from pollen-robotics/microduck_rl (Apache-2.0).
+Meshes: pollen-robotics/microduck, CC BY-NC-SA 4.0 (c) Pollen Robotics - decimated and converted (modified).
+Changes: torque motors -> position servos (kp 2.5 N·m/rad, kv 0.06, force limit 1.2 N·m), home keyframe,
+meshes decimated to ~3000 faces and converted to STL, floor scene added.

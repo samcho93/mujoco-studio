@@ -133,16 +133,16 @@ export function saveLastXML(model: MjModel): string | null {
 
 /** Name lookup helper that reads the model's names buffer directly. */
 export class Names {
-  private buf: Int8Array;
   private dec = new TextDecoder();
-  constructor(private model: MjModel) {
-    this.buf = model.names;
-  }
+  constructor(private model: MjModel) {}
+  /** 매번 새로 읽음: WASM 메모리가 늘어나면(MjData 를 새로 만들 때 등) 예전 배열 뷰는 비어 버린다 */
+  private get buf(): Int8Array { return this.model.names; }
   at(adr: number): string {
-    if (adr < 0 || adr >= this.buf.length) return '';
+    const b = this.buf;
+    if (adr < 0 || adr >= b.length) return '';
     let end = adr;
-    while (end < this.buf.length && this.buf[end] !== 0) end++;
-    return this.dec.decode(new Uint8Array(this.buf.buffer, this.buf.byteOffset + adr, end - adr));
+    while (end < b.length && b[end] !== 0) end++;
+    return this.dec.decode(new Uint8Array(b.buffer, b.byteOffset + adr, end - adr));
   }
   get(kind: 'body' | 'jnt' | 'geom' | 'site' | 'actuator' | 'sensor' | 'mesh' | 'cam' | 'key' | 'tendon' | 'mat', id: number): string {
     const adrs = this.model[`name_${kind}adr`];

@@ -1,0 +1,4 @@
+XGO-Duck MJCF + meshes from samcho93/xgoduck-simulator (Apache-2.0), redistributed from LuwuDynamics/xgoduck_rl.
+Meshes derive from LuwuDynamics/xgoduck_hardware, CC BY-NC-SA 4.0 (noncommercial use only).
+Changes: torque motors -> position servos (kp 2.5 N·m/rad, kv 0.06, force limit 1.2 N·m), home keyframe,
+meshes decimated to ~3000 faces and converted to STL, floor scene added.
