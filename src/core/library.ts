@@ -105,6 +105,10 @@ async function openCache(): Promise<Cache | null> {
   try { return typeof caches !== 'undefined' ? await caches.open(CACHE_NAME) : null; } catch { return null; }
 }
 
+function isSameOrigin(url: string): boolean {
+  try { return new URL(url, location.href).origin === location.origin; } catch { return false; }
+}
+
 class HttpError extends Error { constructor(public status: number, url: string) { super(`HTTP ${status}`); this.name = 'HttpError'; void url; } }
 
 /** 한 번 시도: 응답 본문을 스트림으로 읽으며 STALL_MS 동안 진척이 없으면 중단 */
@@ -147,6 +151,22 @@ export interface RemoteOpts { signal?: AbortSignal; onBytes?: (n: number) => voi
 /** 캐시 → 원본 → (실패 시) 원본 재시도 / 미러 순서로 받아옵니다. 404는 바로 실패. */
 export async function fetchRemote(url: string, opts: RemoteOpts = {}): Promise<Uint8Array> {
   const cache = await openCache();
+  // 사이트에 함께 배포된 파일(hosted 번들)은 갱신될 수 있으므로 네트워크 우선, 실패 시(오프라인) 캐시 사용
+  if (isSameOrigin(url)) {
+    try {
+      const r = await fetch(url, { cache: 'no-cache', signal: opts.signal });
+      if (!r.ok) throw new HttpError(r.status, url);
+      const data = new Uint8Array(await r.arrayBuffer());
+      opts.onBytes?.(data.length);
+      if (cache) cache.put(url, new Response(data as BlobPart)).catch(() => {});
+      return data;
+    } catch (e: any) {
+      if (e?.name === 'AbortError') throw e;
+      const hit = cache ? await cache.match(url).catch(() => undefined) : undefined;
+      if (hit) { const b = new Uint8Array(await hit.arrayBuffer()); opts.onBytes?.(b.length); return b; }
+      throw e;
+    }
+  }
   if (cache) {
     try {
       const hit = await cache.match(url);
