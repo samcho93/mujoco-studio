@@ -716,7 +716,7 @@ MJCF의 \`<geom group="N">\` 속성(0~5)으로 geom을 분류할 수 있습니�
 AI 창은 이 컴퓨터의 **Claude Code**(\`claude\` 명령)를 씁니다. 인터넷의 다른 서비스에 따로 가입할 필요는 없고, Claude Code에 로그인되어 있으면 됩니다.
 
 1. Claude Code를 설치하고 로그인합니다: \`npm i -g @anthropic-ai/claude-code\` 후 \`claude\` 를 한 번 실행해 로그인.
-2. 프로젝트 폴더의 **MuJoCoStudio.bat** 으로 실행하면 「MuJoCo Studio AI」 창이 함께 열리며 연결됩니다. (직접 띄우려면 \`node tools/ai-bridge.mjs\`)
+2. 프로젝트 폴더의 **MuJoCoStudio.bat** 으로 실행하면 브라우저(웹 버전)로 열리고, 같은 창의 개발 서버가 Claude Code 연결도 함께 시작합니다 — 따로 열리는 창은 없습니다. (\`npm run dev\` 로 실행해도 같습니다)
 3. AI 창 위에 **● 연결됨**이 보이면 준비 완료입니다. 연결 창을 닫으면 끊어집니다.
 
 ## 쓰는 방법

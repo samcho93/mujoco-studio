@@ -66,7 +66,7 @@ export function aiChat(o: AiChatOpts): HTMLElement {
     clear(statusEl);
     if (s?.ok) statusEl.append(h('span', { class: 'badge on' }, '● 연결됨'), ' ', h('span', { class: 'muted' }, s.claude || 'Claude Code'));
     else statusEl.append(h('span', { class: 'badge' }, '○ 연결 안 됨'), ' ',
-      h('span', { class: 'muted' }, h('b', null, 'MuJoCoStudio.bat'), '으로 실행하면 이 컴퓨터의 Claude Code와 연결됩니다. (또는 ', h('code', null, 'node tools/ai-bridge.mjs'), ')'), ' ',
+      h('span', { class: 'muted' }, h('b', null, 'MuJoCoStudio.bat'), '으로 실행하면 이 컴퓨터의 Claude Code와 연결됩니다. (또는 ', h('code', null, 'npm run dev'), ')'), ' ',
       h('button', { class: 'btn small', onclick: () => showStatus(true) }, '다시 확인'));
     sendBtn.toggleAttribute('disabled', !s?.ok && !busy);
   };

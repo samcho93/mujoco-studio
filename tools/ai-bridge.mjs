@@ -173,11 +173,19 @@ const server = http.createServer(async (req, res) => {
     else res.end();
   }
 });
+// 직접 실행(node tools/ai-bridge.mjs)인지, 개발 서버(vite.config.ts)가 같은 프로세스 안에서 불러온 것인지
+const direct = !!process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 server.on('error', (e) => {
-  if (e.code === 'EADDRINUSE') { console.log(`포트 ${PORT} 를 이미 쓰고 있습니다 — AI 연결 창이 이미 열려 있으면 그대로 쓰면 됩니다.`); process.exit(0); }
-  throw e;
+  if (e.code === 'EADDRINUSE') {
+    console.log(`[AI] 포트 ${PORT} 를 이미 쓰고 있습니다 — 이미 실행 중인 AI 연결을 그대로 씁니다.`);
+    if (direct) process.exit(0);
+    return;
+  }
+  if (direct) throw e;
+  console.log(`[AI] 연결 서버를 시작하지 못했습니다: ${e.message}`);
 });
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`MuJoCo Studio AI 연결: http://127.0.0.1:${PORT}  (이 창을 닫으면 AI 창이 끊어집니다)`);
-  setTimeout(() => console.log(claudeVersion ? `Claude Code ${claudeVersion} 사용${DEFAULT_MODEL ? `, 모델 ${DEFAULT_MODEL}` : ''}` : 'Claude Code(claude)를 찾지 못했습니다. npm i -g @anthropic-ai/claude-code 로 설치하고 로그인하세요.'), 3000);
+  if (direct) console.log(`MuJoCo Studio AI 연결: http://127.0.0.1:${PORT}  (이 창을 닫으면 AI 창이 끊어집니다)`);
+  setTimeout(() => console.log(claudeVersion ? `[AI] Claude Code ${claudeVersion} 연결됨${DEFAULT_MODEL ? `, 모델 ${DEFAULT_MODEL}` : ''}` : '[AI] Claude Code(claude)를 찾지 못했습니다. npm i -g @anthropic-ai/claude-code 로 설치하고 로그인하면 🤖 AI 창을 쓸 수 있습니다.'), 3000);
 });
+if (!direct) server.unref?.();   // 개발 서버가 끝나면 함께 끝남
