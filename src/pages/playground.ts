@@ -15,6 +15,7 @@ import { thumb } from './viewer';
 import { compileControl, scriptMeta } from '../core/scriptRuntime';
 import { motionsFor, type Motion } from '../data/motions';
 import { go } from '../core/actions';
+import { CanvasRecorder, recordingSupported, saveBlob, videoName } from '../core/recorder';
 import { type BuilderState, type Ease, type KeyMode, EASE_LABEL, KEY_MODE_LABEL, emptyState, generate, parse, remap, poseAt, isBuilderCode, keyLabel, keysText, fromJson } from '../core/scriptBuilder';
 
 /** 내 스크립트: 워크스페이스의 scripts/*.js (MJCF 에디터에서 만들고 편집) */
@@ -159,11 +160,36 @@ export const playgroundPage: Page = {
     const syncTransport = () => { playBtn.textContent = view.running ? '⏸ 일시정지' : '▶ 재생'; playBtn.classList.toggle('primary', !view.running); };
     playBtn.onclick = () => { view.running = !view.running; syncTransport(); };
     const speedSel = select(['0.1', '0.25', '0.5', '1', '2', '4'].map((v) => ({ value: v, label: v + 'x' })), '1', (v) => (view.speed = parseFloat(v)));
+    // ---------- 동영상 녹화: 3D 화면(캔버스)만 담음, 메뉴·패널 제외 ----------
+    const recorder = recordingSupported() ? new CanvasRecorder(view.vp.renderer.domElement) : null;
+    let recTimer = 0;
+    const recBtn = h('button', { class: 'btn', tip: recorder ? '동영상 녹화 시작/중지 — 메뉴와 패널을 뺀 3D 화면만 저장합니다 (MP4, 지원하지 않는 브라우저는 WebM)' : '이 브라우저는 동영상 녹화를 지원하지 않습니다', disabled: !recorder }, '🎥 녹화');
+    const fmtRec = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+    const stopRec = async () => {
+      if (!recorder?.recording) return;
+      clearInterval(recTimer);
+      const ext = recorder.ext, sec = recorder.elapsed;
+      const blob = await recorder.stop();
+      recBtn.textContent = '🎥 녹화'; recBtn.classList.remove('rec-on');
+      if (!blob) { toast('녹화된 내용이 없습니다', 'warn'); return; }
+      const name = videoName(workspace.name, ext);
+      saveBlob(blob, name);
+      toast(`동영상 저장: ${name} (${fmtRec(sec)}, ${(blob.size / 1048576).toFixed(1)} MB)`, 'ok');
+    };
+    recBtn.onclick = () => {
+      if (!recorder) return;
+      if (recorder.recording) { void stopRec(); return; }
+      try { recorder.start(); } catch (e: any) { toast('녹화를 시작하지 못했습니다: ' + (e?.message ?? e), 'error'); return; }
+      recBtn.classList.add('rec-on');
+      const tick = () => { recBtn.textContent = `⏹ 녹화 중 ${fmtRec(recorder.elapsed)}`; };
+      tick(); recTimer = window.setInterval(tick, 500);
+    };
     transport.append(
       playBtn,
       h('button', { class: 'btn', tip: '한 스텝 진행 (→, 일시정지 상태에서)', onclick: () => { view.running = false; syncTransport(); view.stepOnce(); } }, '⏭ 스텝'),
       h('button', { class: 'btn', tip: '초기 상태로 리셋 (Backspace) — 키프레임이 있으면 첫 키프레임으로', onclick: () => doReset() }, '↺ 리셋'),
       h('span', { class: 'tb-lbl', tip: '시뮬레이션 속도 배율 (실시간 대비)' }, '속도'), speedSel,
+      recBtn,
       h('div', { class: 'grow' }),
       h('span', { class: 'muted small' }, 'Ctrl+드래그: 바디 끌기'),
       helpBtn('playground'));
@@ -1058,6 +1084,6 @@ export const playgroundPage: Page = {
       else if (e.key === 't' || e.key === 'T') view.setFollow(!view.follow);
     };
     window.addEventListener('keydown', key);
-    return () => { off(); view.dispose(); window.removeEventListener('keydown', key); setThumbProvider(null); };
+    return () => { void stopRec(); off(); view.dispose(); window.removeEventListener('keydown', key); setThumbProvider(null); };
   },
 };
