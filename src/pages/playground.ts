@@ -176,10 +176,10 @@ export const playgroundPage: Page = {
       saveBlob(blob, name);
       toast(`동영상 저장: ${name} (${fmtRec(sec)}, ${(blob.size / 1048576).toFixed(1)} MB)`, 'ok');
     };
-    recBtn.onclick = () => {
+    recBtn.onclick = async () => {
       if (!recorder) return;
       if (recorder.recording) { void stopRec(); return; }
-      try { recorder.start(); } catch (e: any) { toast('녹화를 시작하지 못했습니다: ' + (e?.message ?? e), 'error'); return; }
+      try { await recorder.start(); } catch (e: any) { toast('녹화를 시작하지 못했습니다: ' + (e?.message ?? e), 'error'); return; }
       recBtn.classList.add('rec-on');
       const tick = () => { recBtn.textContent = `⏹ 녹화 중 ${fmtRec(recorder.elapsed)}`; };
       tick(); recTimer = window.setInterval(tick, 500);
