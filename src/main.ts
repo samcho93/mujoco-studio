@@ -19,6 +19,7 @@ export interface Page {
 import { homePage } from './pages/home';
 import { viewerPage } from './pages/viewer';
 import { playgroundPage } from './pages/playground';
+import { rlPage } from './pages/rl';
 import { editorPage } from './pages/editor';
 import { urdfPage } from './pages/urdf';
 import { cadPage } from './pages/cad';
@@ -26,7 +27,7 @@ import { libraryPage } from './pages/library';
 import { toolsPage } from './pages/tools';
 import { helpPage } from './pages/helpCenter';
 
-export const PAGES: Page[] = [homePage, viewerPage, playgroundPage, editorPage, urdfPage, cadPage, libraryPage, toolsPage, helpPage];
+export const PAGES: Page[] = [homePage, viewerPage, playgroundPage, rlPage, editorPage, urdfPage, cadPage, libraryPage, toolsPage, helpPage];
 
 const app = document.getElementById('app')!;
 let cleanup: (() => void) | void;

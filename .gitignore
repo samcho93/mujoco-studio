@@ -6,3 +6,4 @@ models/robot_tortoise_skin/assets/
 models/tracked_drive_skin/assets/
 models/tortoise_tracked/assets/
 release
+__pycache__/

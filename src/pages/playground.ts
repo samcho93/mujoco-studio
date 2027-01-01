@@ -16,6 +16,8 @@ import { compileControl, scriptMeta } from '../core/scriptRuntime';
 import { motionsFor, type Motion } from '../data/motions';
 import { go } from '../core/actions';
 import { CanvasRecorder, recordingSupported, saveBlob, videoName } from '../core/recorder';
+import { ViewRunner, POLICY_PATH, loadWorkspacePolicy, policyEnvSpec } from '../ui/rlDriver';
+import { sanitizeSpec } from '../core/rl';
 import { type BuilderState, type Ease, type KeyMode, EASE_LABEL, KEY_MODE_LABEL, emptyState, generate, parse, remap, poseAt, isBuilderCode, keyLabel, keysText, fromJson } from '../core/scriptBuilder';
 
 /** 내 스크립트: 워크스페이스의 scripts/*.js (MJCF 에디터에서 만들고 편집) */
@@ -229,6 +231,7 @@ export const playgroundPage: Page = {
       const m = model!;
       const box = h('div');
       ctrlSliders = [];
+      if (workspace.files.has(POLICY_PATH)) box.appendChild(buildPolicy());
       box.appendChild(buildMotions());
       if (!m.nu) box.appendChild(panel('액추에이터', 'concept-actuators', h('p', { class: 'muted' }, '이 모델에는 액추에이터가 없습니다. Ctrl+드래그로 바디를 끌거나, MJCF 에디터에서 <actuator>를 추가해 보세요.')));
       else {
@@ -255,8 +258,64 @@ export const playgroundPage: Page = {
       box.appendChild(panel('마우스로 힘 가하기', 'view-controls', h('p', { class: 'small' }, h('b', null, 'Ctrl + 왼쪽 드래그'), '로 바디를 잡아당길 수 있습니다. 노란 선이 가해지는 스프링 힘을 나타냅니다. 바디를 클릭하면 선택(하이라이트)됩니다.')));
       return box;
     };
+    // ---------- 🧠 학습된 정책 (강화학습 화면에서 불러온 rl/policy.onnx) ----------
+    let polRun: ViewRunner | null = null;
+    let polAuto = localStorage.getItem('pgPolAuto') !== '0';
+    let polUI: (() => void) | null = null;
+    const stopPolicy = () => {
+      if (!polRun) return;
+      polRun.dispose(); polRun = null;
+      const m = model, d = view.data;
+      if (m && d) for (let i = 0; i < m.nu; i++) d.ctrl[i] = m.nkey ? m.key_ctrl[i] : 0;
+      polUI?.();
+    };
+    const startPolicy = (reset = true) => {
+      stopPolicy();
+      if (active || script) stopScript();
+      try {
+        const pol = loadWorkspacePolicy();
+        if (!pol || !model || !view.data) return;
+        const raw = policyEnvSpec(pol);
+        if (!raw) throw new Error('정책에 과제 명세가 없고 rl/env.json 도 없습니다');
+        const { spec, issues } = sanitizeSpec(mj(), model, raw);
+        if (issues.length) toast('과제 명세를 이 모델에 맞게 고쳤습니다: ' + issues.join(' · '), 'warn', 6000);
+        if (reset) { view.reset(); chart?.clear(); }
+        const r = new ViewRunner(model, view.data, spec, (o) => pol.run(o));
+        if (r.env.obsDim !== pol.obsDim) { r.dispose(); throw new Error(`관측 수가 다릅니다 (정책 ${pol.obsDim}, 모델 ${r.env.obsDim})`); }
+        r.rand = false;
+        r.autoReset = polAuto;
+        r.resetOnTimeout = false;
+        let eps = 0;
+        r.onEpisode = (ret, len, reason) => { eps++; polStat = `에피소드 ${eps}: 보상 ${ret.toFixed(1)}, ${len} 스텝, ${reason}`; polUI?.(); };
+        polRun = r;
+        polStat = '실행 중';
+        if (!view.running) { view.running = true; syncTransport(); }
+      } catch (e: any) { toast('정책 실행 실패: ' + e.message, 'error', 6000); polRun = null; }
+      polUI?.();
+    };
+    let polStat = '';
+    view.beforeStep.add(() => polRun?.before());
+    view.afterStep.add(() => polRun?.after());
+    const buildPolicy = () => {
+      const btn = h('button', { class: 'btn small primary' });
+      const stat = h('span', { class: 'muted small' });
+      btn.onclick = () => (polRun ? stopPolicy() : startPolicy());
+      polUI = () => {
+        btn.textContent = polRun ? '■ 정지' : '▶ 실행';
+        btn.classList.toggle('primary', !polRun);
+        stat.textContent = polRun ? polStat : '';
+      };
+      polUI();
+      return panel('🧠 학습된 정책', 'rl',
+        h('p', { class: 'small' }, '강화학습 화면에서 불러온 정책(rl/policy.onnx)으로 로봇을 움직입니다. Ctrl+드래그로 밀어 보며 얼마나 버티는지 확인하세요.'),
+        h('div', { class: 'row gap wrap' }, btn,
+          checkbox('넘어지면 다시 시작', polAuto, (v) => { polAuto = v; localStorage.setItem('pgPolAuto', v ? '1' : '0'); if (polRun) polRun.autoReset = v; }),
+          h('button', { class: 'btn small', onclick: () => go('rl') }, '🧠 강화학습 화면')),
+        stat);
+    };
     // ---------- 동작 (모델별 내장 동작 + 내 스크립트) ----------
     const startScript = (code: string, label: string, kind: Kind, id: string, reset = true): boolean => {
+      stopPolicy();
       try {
         if (reset) { view.reset(); chart?.clear(); }
         motionLog = [];
@@ -1033,7 +1092,7 @@ export const playgroundPage: Page = {
       }
       if (activeTab === 'state' && frameN % 4 === 0) for (const s of stateEls) s.el.textContent = s.get(d);
       if (activeTab === 'ground' && feetUI && frameN % 8 === 0) feetUI();
-      if (activeTab === 'ctrl' && script && frameN % 3 === 0) syncCtrl();
+      if (activeTab === 'ctrl' && (script || polRun) && frameN % 3 === 0) syncCtrl();
       if (activeTab === 'build' && bUI && frameN % 3 === 0) {
         if (script) bUI.sync();
         bUI.now(active?.kind === 'build' && bState ? poseAt(bState, d.time) : -1);
@@ -1046,6 +1105,8 @@ export const playgroundPage: Page = {
       tabCache.clear();
       tabEd = null; tabSrc = null;
       bState = null; bSel = -1; bUI = null; bUndo = null; feetUI = null;
+      const hadPolicy = !!polRun;
+      stopPolicy();
       const r = compileWithTerrain();
       if (r.error) { msg.appendChild(errorBanner(r.error)); view.setModel(null); model = null; clear(tabsBody); return; }
       const wasRunning = view.running;
@@ -1057,6 +1118,7 @@ export const playgroundPage: Page = {
         if (reason === 'load') { script = null; active = null; }
         else { const a = active; startScript(a.code, a.label, a.kind, a.id, false); }
       }
+      if (hadPolicy && reason !== 'load') startPolicy(false);
       view.running = wasRunning;
       syncTransport();
       showTab(activeTab);
@@ -1084,6 +1146,6 @@ export const playgroundPage: Page = {
       else if (e.key === 't' || e.key === 'T') view.setFollow(!view.follow);
     };
     window.addEventListener('keydown', key);
-    return () => { void stopRec(); off(); view.dispose(); window.removeEventListener('keydown', key); setThumbProvider(null); };
+    return () => { void stopRec(); stopPolicy(); off(); view.dispose(); window.removeEventListener('keydown', key); setThumbProvider(null); };
   },
 };

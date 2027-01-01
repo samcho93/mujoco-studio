@@ -467,3 +467,26 @@ table.kv.ref td { white-space: normal; padding-bottom: 6px; }
 /* playground 동영상 녹화 중 버튼 */
 .btn.rec-on { background: #c62828; border-color: #e53935; color: #fff; animation: rec-pulse 1.2s ease-in-out infinite; font-variant-numeric: tabular-nums; }
 @keyframes rec-pulse { 50% { background: #8e1c1c; } }
+
+/* 🧠 강화학습 화면 */
+.warn-banner { background: #2a2416; border: 1px solid #7a6434; border-radius: 8px; padding: 8px 12px; color: #f0dca8; font-size: 12.5px; margin-bottom: 6px; }
+.rl-summary { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.rl-summary .badge { margin-left: 0; }
+.rl-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0 8px; max-height: 190px; overflow: auto; }
+.rl-checks .check span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-obs-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rl-pre { font-size: 11px; max-height: 200px; overflow: auto; background: var(--bg2); padding: 6px 8px; border-radius: 6px; white-space: pre-wrap; }
+.rl-rew-row { border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; margin-bottom: 5px; }
+.rl-rew-row b { font-size: 12.5px; font-weight: 600; }
+.rl-rew-row b.bon { color: #8ff0b4; }
+.rl-rew-row b.pen { color: #ffb3a8; }
+.rl-live { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--fg2); font-variant-numeric: tabular-nums; }
+.rl-live b { color: var(--fg); }
+.rl-term { display: grid; grid-template-columns: 130px 1fr 64px; align-items: center; gap: 6px; font-size: 11.5px; color: var(--fg2); }
+.rl-term i { display: block; height: 8px; border-radius: 3px; }
+.rl-term i.pos { background: #33d17a; }
+.rl-term i.neg { background: #ff6b6b; }
+.rl-term em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; color: var(--fg); }
+.rl-hist-row { display: grid; grid-template-columns: 40px 70px 70px 1fr; gap: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.rl-tips { padding-left: 18px; margin: 0; }
+.rl-tips li + li { margin-top: 4px; }
