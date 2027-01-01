@@ -18,6 +18,7 @@ import {
 import { OnnxModel } from '../core/onnx';
 import { ViewRunner, POLICY_PATH, SPEC_PATH, loadWorkspacePolicy, policyEnvSpec, type ActFn } from '../ui/rlDriver';
 import { trainingZip } from '../core/rlExport';
+import { LiveLink, LIVE_DEFAULT_URL, fmtSteps } from '../ui/rlLive';
 
 type Source = 'zero' | 'random' | 'policy';
 const SOURCE_LABEL: Record<Source, string> = { zero: '0 행동 (기본 자세 유지)', random: '무작위 행동', policy: '🧠 학습된 정책' };
@@ -66,6 +67,11 @@ export const rlPage: Page = {
     let epCount = 0;
     let chart: LiveChart | null = null;
     let liveEls: { step: HTMLElement; ret: HTMLElement; rew: HTMLElement; terms: HTMLElement; hist: HTMLElement } | null = null;
+    // 학습 실시간 보기 (Python train.py 의 live 서버)
+    let live: LiveLink | null = null;
+    let livePending: OnnxModel | null = null;
+    let liveRender: (() => void) | null = null;
+    let policyRender: (() => void) | null = null;
 
     // ---------- 목표점 표시 ----------
     const marker = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshStandardMaterial({ color: 0x33d17a, transparent: true, opacity: 0.55, emissive: 0x114422 }));
@@ -78,6 +84,8 @@ export const rlPage: Page = {
     playBtn.onclick = () => { view.running = !view.running; syncTransport(); };
     const srcSel = select((Object.keys(SOURCE_LABEL) as Source[]).map((v) => ({ value: v, label: SOURCE_LABEL[v] })), source, (v) => setSource(v));
     srcSel.setAttribute('tip', '3D 화면에서 행동을 누가 정할지: 0 행동·무작위 행동으로 과제(보상·종료)를 점검하고, 학습한 정책을 불러오면 그 정책으로 돌립니다');
+    const dragHint = h('span', { class: 'muted small' }, 'Ctrl+드래그: 밀어 보기');
+    const liveBadge = h('button', { class: 'badge live-badge', style: 'display:none', tip: '학습 실시간 보기 — 3D 화면의 정책이 학습 중인 최신 정책으로 바뀝니다 (누르면 학습 탭)', onclick: () => showTab('train') });
     const speedSel = select(['0.25', '0.5', '1', '2', '4'].map((v) => ({ value: v, label: v + 'x' })), '1', (v) => (view.speed = parseFloat(v)));
     transport.append(
       playBtn,
@@ -86,7 +94,8 @@ export const rlPage: Page = {
       h('span', { class: 'tb-lbl', tip: '시뮬레이션 속도 배율' }, '속도'), speedSel,
       checkbox('랜덤화', rand, (v) => { rand = v; localStorage.setItem('rlRand', v ? '1' : '0'); if (runner) runner.rand = v; resetEpisode(); }, '초기 노이즈·마찰·질량 랜덤화·밀기를 켭니다 (학습과 같은 조건)'),
       h('div', { class: 'grow' }),
-      h('span', { class: 'muted small' }, 'Ctrl+드래그: 밀어 보기'),
+      liveBadge,
+      dragHint,
       helpBtn('rl'));
 
     // ---------- 명세 저장 / 러너 ----------
@@ -123,6 +132,11 @@ export const rlPage: Page = {
         epCount++;
         episodes.unshift({ ret, len, reason });
         episodes = episodes.slice(0, 8);
+        if (livePending) {
+          policy = livePending; livePending = null;
+          if (runner && source === 'policy') runner.act = makeAct();
+          updateLiveBadge(); liveRender?.(); policyRender?.();
+        }
       };
       if (source === 'policy' && !policyFits()) setSource('zero', false);
       if (reset) resetEpisode();
@@ -148,6 +162,54 @@ export const rlPage: Page = {
       if (reset) resetEpisode();
       if (s !== 'zero' && !view.running) { view.running = true; syncTransport(); }
     };
+    // ---------- 학습 실시간 보기 ----------
+    const updateLiveBadge = () => {
+      liveBadge.style.display = live ? '' : 'none';
+      dragHint.style.display = live ? 'none' : '';
+      if (!live) return;
+      const st = live.status;
+      liveBadge.className = 'badge live-badge' + (live.state === 'ok' ? ' on' : live.state === 'lost' && !st?.done ? ' warn' : '');
+      liveBadge.textContent = live.state === 'connecting' ? '📡 연결 중…'
+        : live.policySteps ? `📡 ${fmtSteps(live.policySteps)} 스텝 정책${livePending ? ' (곧 새 정책)' : ''}${live.state === 'lost' ? (st?.done ? ' · 학습 끝' : ' · 응답 없음') : ''}`
+        : live.state === 'lost' ? '📡 응답 없음' : '📡 첫 정책을 기다리는 중';
+    };
+    const connectLive = async (url: string) => {
+      if (!model) return;
+      const link = new LiveLink(url);
+      let remote: any;
+      try { remote = await link.spec(); } catch (e: any) {
+        toast(`학습 서버(${link.url})에 연결하지 못했습니다 — train.py 가 실행 중인지, 주소가 맞는지 확인하세요. (${e.message})`, 'error', 8000);
+        return;
+      }
+      if (specKey(remote) !== specKey(spec)) {
+        if (await confirmDlg('학습 중인 과제와 다릅니다', '지금 열린 과제 명세가 학습 중인 것과 다릅니다. 학습 중인 명세로 바꿀까요? (정책을 제대로 보려면 바꿔야 합니다)', '바꾸기')) {
+          const r = sanitizeSpec(M, model!, remote);
+          for (const x of r.issues) toast(x, 'warn', 5000);
+          spec = r.spec; saveSpec(); rebuildRunner();
+        }
+      }
+      live?.stop();
+      live = link; livePending = null;
+      let first = true;
+      const upd = () => { updateLiveBadge(); liveRender?.(); };
+      link.onStatus = upd;
+      link.onState = upd;
+      link.onPolicy = (p, bytes) => {
+        workspace.writeFile(POLICY_PATH, bytes, true); workspace.emit('rl');
+        if (first) {
+          first = false; policy = p; livePending = null;
+          setSource('policy');
+          if (!view.running) { view.running = true; syncTransport(); }
+        } else if (source === 'policy' && runner && runner.env.steps > 0) livePending = p; // 다음 에피소드부터
+        else { policy = p; if (runner && source === 'policy') runner.act = makeAct(); }
+        updateSummary(); upd(); policyRender?.();
+      };
+      link.start();
+      upd();
+      toast(`학습 서버에 연결했습니다 (${link.url})`, 'ok');
+    };
+    const disconnectLive = () => { live?.stop(); live = null; livePending = null; updateLiveBadge(); liveRender?.(); };
+
     view.beforeStep.add(() => runner?.before());
     view.afterStep.add(() => runner?.after());
 
@@ -164,7 +226,7 @@ export const rlPage: Page = {
       activeTab = id;
       for (const b of Array.from(tabsHead.children)) b.classList.toggle('active', (b as HTMLElement).dataset.tab === id);
       clear(tabsBody);
-      liveEls = null; chart = null;
+      liveEls = null; chart = null; liveRender = null; policyRender = null;
       if (!model || !spec) return;
       tabsBody.appendChild(TABS.find((t) => t[0] === id)![2]());
     };
@@ -407,6 +469,7 @@ export const rlPage: Page = {
         } }, '⬇ 학습 패키지 (zip)'),
         h('details', null, h('summary', { class: 'muted small' }, '직접 실행하려면 (macOS · Linux)'), h('pre', { class: 'rl-pre' },
           'python -m venv .venv && source .venv/bin/activate\npip install torch --index-url https://download.pytorch.org/whl/cpu\npip install -r requirements.txt\npython check_env.py      # 브라우저와 같은지 확인\npython train.py --steps 1000000\npython play.py           # 데스크톱 뷰어로 보기'))));
+      box.appendChild(buildLivePanel());
       const info = h('div');
       const renderInfo = () => {
         clear(info);
@@ -434,6 +497,7 @@ export const rlPage: Page = {
           } }, '지우기')));
       };
       renderInfo();
+      policyRender = renderInfo;
       box.appendChild(panel('2. 학습된 정책 불러오기', 'rl',
         h('p', { class: 'small' }, '학습이 끝나면 생기는 ', h('code', null, 'policy.onnx'), ' 를 여세요. 프로젝트(rl/policy.onnx)에 저장되어 플레이그라운드에서도 쓸 수 있습니다.'),
         h('button', { class: 'btn', onclick: async () => {
@@ -462,6 +526,56 @@ export const rlPage: Page = {
         h('li', null, '떨거나 튄다 → 행동 변화(action_rate) 벌점 키우기, 제어 주기 늘리기'),
         h('li', null, '시뮬레이션에서는 되는데 흔들리면 약하다 → 도메인 랜덤화(마찰·질량·밀기) 켜고 다시 학습'))));
       return box;
+    };
+
+    const buildLivePanel = () => {
+      let url = localStorage.getItem('rlLiveUrl') || LIVE_DEFAULT_URL;
+      const urlIn = h('input', { type: 'text', value: url, spellcheck: 'false', style: 'flex:1;min-width:0' }) as HTMLInputElement;
+      urlIn.onchange = () => { url = urlIn.value.trim() || LIVE_DEFAULT_URL; localStorage.setItem('rlLiveUrl', url); };
+      const connBtn = h('button', { class: 'btn small' }) as HTMLButtonElement;
+      connBtn.onclick = () => { if (live) disconnectLive(); else void connectLive(url); };
+      const stateEl = h('div', { class: 'small rl-live-state' });
+      const bar = h('div', { class: 'bar' });
+      const prog = h('div', { class: 'progress' }, bar);
+      const kv = h('table', { class: 'kv' });
+      const hostR = h('div', { class: 'chart-host rl-live-chart' }), hostL = h('div', { class: 'chart-host rl-live-chart' });
+      const chR = new LiveChart(hostR); chR.setSeries(['평균 보상 (에피소드당)']); chR.xFmt = fmtSteps;
+      const chL = new LiveChart(hostL); chL.setSeries([`평균 길이 (스텝, 최대 ${runner?.env.maxSteps ?? '–'})`]); chL.xFmt = fmtSteps;
+      const charts = h('div', null, hostR, hostL);
+      const render = () => {
+        connBtn.textContent = live ? '■ 끊기' : '📡 연결';
+        connBtn.classList.toggle('primary', !live);
+        urlIn.disabled = !!live;
+        const st = live?.status ?? null;
+        const state = live?.state ?? 'off';
+        stateEl.textContent = !live ? '연결 안 됨 — train.py 를 실행한 뒤 연결하세요.'
+          : state === 'connecting' ? '연결 중…'
+          : state === 'lost' ? (st?.done ? '✔ 학습이 끝났습니다 — 마지막 정책을 그대로 씁니다.' : '⚠ 응답 없음 — 학습이 끝났거나 멈췄습니다. 다시 살아나면 자동으로 이어집니다.')
+          : st?.done ? '✔ 학습 끝 — 최종 정책' : '● 학습 중 — 새 정책이 나오면 다음 에피소드부터 3D 화면에 반영됩니다';
+        stateEl.className = 'small rl-live-state' + (state === 'ok' ? ' ok' : state === 'lost' && !st?.done ? ' warn' : '');
+        clear(kv);
+        prog.style.display = st ? '' : 'none';
+        charts.style.display = st && st.history.length ? '' : 'none';
+        if (!st) return;
+        const pct = st.total ? Math.min(100, (st.timesteps / st.total) * 100) : 0;
+        bar.style.width = `${pct}%`;
+        const left = st.fps > 0 && st.total > st.timesteps && !st.done ? (st.total - st.timesteps) / st.fps : 0;
+        kv.append(
+          h('tr', null, h('th', null, '진행'), h('td', null, `${fmtSteps(st.timesteps)} / ${fmtSteps(st.total)} 스텝 (${pct.toFixed(0)}%)`)),
+          h('tr', null, h('th', null, '속도'), h('td', null, `${st.fps} 스텝/초${left ? ` · 남은 시간 약 ${left >= 3600 ? `${(left / 3600).toFixed(1)}시간` : `${Math.max(1, Math.round(left / 60))}분`}` : ''}`)),
+          h('tr', null, h('th', null, '평균 보상'), h('td', null, st.ep_rew_mean == null ? '–' : fmt(st.ep_rew_mean, 2))),
+          h('tr', null, h('th', null, '평균 길이'), h('td', null, st.ep_len_mean == null ? '–' : `${fmt(st.ep_len_mean, 1)} / ${runner?.env.maxSteps ?? '–'} 스텝`)),
+          h('tr', null, h('th', null, '3D 화면 정책'), h('td', null, live?.policySteps ? `${fmtSteps(live.policySteps)} 스텝 시점${livePending ? ' (다음 에피소드부터 새 정책)' : ''}` : '첫 정책을 기다리는 중 (약 20초)')));
+        chR.clear(); chL.clear();
+        for (const [t, r, l] of st.history) { chR.push(t, [r]); chL.push(t, [l]); }
+        requestAnimationFrame(() => { chR.draw(); chL.draw(); });
+      };
+      liveRender = render;
+      render();
+      return panel('📡 학습 실시간 보기', 'rl',
+        h('p', { class: 'small' }, 'Python 에서 ', h('code', null, 'train.py'), ' 로 학습하는 동안 연결하면, 새 정책이 나올 때마다(기본 20초) 3D 화면의 로봇이 그 정책으로 바뀌고 학습 곡선이 그려집니다. 학습을 같은 컴퓨터에서 돌릴 때 쓸 수 있습니다.'),
+        h('div', { class: 'field-row' }, urlIn, connBtn),
+        stateEl, prog, kv, charts);
     };
 
     // ---------- 화면 갱신 ----------
@@ -530,6 +644,7 @@ export const rlPage: Page = {
       clearTimeout(saveTimer);
       if (spec) workspace.writeFile(SPEC_PATH, JSON.stringify(spec, null, 2), true);
       runner?.dispose();
+      live?.stop();
       off(); view.dispose(); window.removeEventListener('keydown', key);
       marker.geometry.dispose(); (marker.material as THREE.Material).dispose();
     };

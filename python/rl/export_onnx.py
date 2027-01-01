@@ -23,19 +23,18 @@ except Exception:
     pass
 
 
-def export(run_dir: str, spec_path: str, out_path: str) -> str:
+def build_onnx(policy, obs_mean, obs_var, epsilon: float, clip: float, spec: dict):
+    """정책 신경망 + 관측 정규화 통계 → (ONNX 바이트, PyTorch 모듈). 학습 중 실시간 보기에서도 쓴다."""
+    import io
+
     import numpy as np
     import onnx
     import torch
-    from stable_baselines3 import PPO
 
-    model = PPO.load(os.path.join(run_dir, "model.zip"), device="cpu")
-    with open(os.path.join(run_dir, "vecnormalize.pkl"), "rb") as f:
-        vn = pickle.load(f)
-    mean = torch.tensor(vn.obs_rms.mean, dtype=torch.float32)
-    std = torch.tensor(np.sqrt(vn.obs_rms.var + vn.epsilon), dtype=torch.float32)
-    clip = float(vn.clip_obs)
-    pol = model.policy
+    mean = torch.tensor(np.asarray(obs_mean), dtype=torch.float32)
+    std = torch.tensor(np.sqrt(np.asarray(obs_var) + epsilon), dtype=torch.float32)
+    clip = float(clip)
+    pol = policy
 
     class Policy(torch.nn.Module):
         def __init__(self):
@@ -52,29 +51,49 @@ def export(run_dir: str, spec_path: str, out_path: str) -> str:
             x = self.mlp.forward_actor(x)
             return torch.clamp(self.head(x), -1.0, 1.0)
 
-    net = Policy().eval()
-    n = mean.shape[0]
-    dummy = torch.zeros(1, n)
+    net = Policy()
+    was_training = pol.training
+    net.eval()
+    dummy = torch.zeros(1, mean.shape[0])
     kw = dict(input_names=["obs"], output_names=["action"], opset_version=17, do_constant_folding=True)
+    buf = io.BytesIO()
     try:
-        torch.onnx.export(net, (dummy,), out_path, dynamo=False, **kw)
-    except TypeError:
-        torch.onnx.export(net, (dummy,), out_path, **kw)
-
-    with open(spec_path, encoding="utf-8") as f:
-        spec = json.load(f)
-    m = onnx.load(out_path)
+        with torch.no_grad():
+            try:
+                torch.onnx.export(net, (dummy,), buf, dynamo=False, **kw)
+            except TypeError:
+                torch.onnx.export(net, (dummy,), buf, **kw)
+    finally:
+        pol.train(was_training)
+    m = onnx.load_from_string(buf.getvalue())
     del m.metadata_props[:]
     e = m.metadata_props.add()
     e.key, e.value = "mjstudio_env", json.dumps(spec, ensure_ascii=False)
-    onnx.save(m, out_path)
+    return m.SerializeToString(), net
+
+
+def export(run_dir: str, spec_path: str, out_path: str) -> str:
+    import numpy as np
+    import torch
+    from stable_baselines3 import PPO
+
+    model = PPO.load(os.path.join(run_dir, "model.zip"), device="cpu")
+    with open(os.path.join(run_dir, "vecnormalize.pkl"), "rb") as f:
+        vn = pickle.load(f)
+    with open(spec_path, encoding="utf-8") as f:
+        spec = json.load(f)
+    data, net = build_onnx(model.policy, vn.obs_rms.mean, vn.obs_rms.var, vn.epsilon, vn.clip_obs, spec)
+    with open(out_path, "wb") as f:
+        f.write(data)
+    n = int(np.asarray(vn.obs_rms.mean).shape[0])
 
     # 확인: PyTorch 와 ONNX(onnxruntime) 결과 비교
     try:
         import onnxruntime as ort
         x = np.random.default_rng(0).normal(size=(1, n)).astype(np.float32)
-        y1 = net(torch.from_numpy(x)).detach().numpy()
-        y2 = ort.InferenceSession(out_path, providers=["CPUExecutionProvider"]).run(None, {"obs": x})[0]
+        with torch.no_grad():
+            y1 = net(torch.from_numpy(x)).numpy()
+        y2 = ort.InferenceSession(data, providers=["CPUExecutionProvider"]).run(None, {"obs": x})[0]
         print(f"ONNX 확인: 최대 오차 {np.abs(y1 - y2).max():.2e}")
     except ImportError:
         pass

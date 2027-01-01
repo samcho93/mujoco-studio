@@ -9,6 +9,8 @@ export class LiveChart {
   private series: { name: string; data: number[] }[] = [];
   private t: number[] = [];
   maxPoints = 600;
+  /** x 축 눈금 글자 (기본: 초) */
+  xFmt: (t: number) => string = (t) => `${t.toFixed(2)}s`;
   private legend: HTMLElement;
 
   constructor(parent: HTMLElement) {
@@ -61,8 +63,8 @@ export class LiveChart {
       g.beginPath(); g.moveTo(pad.l, y); g.lineTo(W - pad.r, y); g.stroke();
       g.fillText(Math.abs(v) >= 1000 || (Math.abs(v) < 0.01 && v !== 0) ? v.toExponential(1) : v.toFixed(2), 2, y + 3);
     }
-    g.fillText(`${t0.toFixed(2)}s`, pad.l, H - 4);
-    g.fillText(`${t1.toFixed(2)}s`, W - pad.r - 40, H - 4);
+    g.fillText(this.xFmt(t0), pad.l, H - 4);
+    g.fillText(this.xFmt(t1), W - pad.r - 40, H - 4);
     if (lo < 0 && hi > 0) { g.strokeStyle = '#47515f'; g.beginPath(); g.moveTo(pad.l, Y(0)); g.lineTo(W - pad.r, Y(0)); g.stroke(); }
     this.series.forEach((s, i) => {
       g.strokeStyle = COLORS[i % COLORS.length]; g.lineWidth = 1.6; g.beginPath();

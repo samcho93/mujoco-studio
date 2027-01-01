@@ -4,6 +4,7 @@ import trainPy from '../../python/rl/train.py?raw';
 import exportPy from '../../python/rl/export_onnx.py?raw';
 import playPy from '../../python/rl/play.py?raw';
 import checkPy from '../../python/rl/check_env.py?raw';
+import livePy from '../../python/rl/live.py?raw';
 import readme from '../../python/rl/README.md?raw';
 import trainBat from '../../python/rl/train.bat?raw';
 import playBat from '../../python/rl/play.bat?raw';
@@ -33,6 +34,7 @@ export function buildTrainingPackage(spec: RlSpec): { root: string; files: Map<s
   files.set('export_onnx.py', enc.encode(exportPy));
   files.set('play.py', enc.encode(playPy));
   files.set('check_env.py', enc.encode(checkPy));
+  files.set('live.py', enc.encode(livePy));
   files.set('README.md', enc.encode(readme));
   files.set('train.bat', enc.encode(crlf(trainBat)));
   files.set('play.bat', enc.encode(crlf(playBat)));

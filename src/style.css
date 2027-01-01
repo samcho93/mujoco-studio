@@ -490,3 +490,8 @@ table.kv.ref td { white-space: normal; padding-bottom: 6px; }
 .rl-hist-row { display: grid; grid-template-columns: 40px 70px 70px 1fr; gap: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .rl-tips { padding-left: 18px; margin: 0; }
 .rl-tips li + li { margin-top: 4px; }
+.rl-live-state { margin: 6px 0 2px; color: var(--fg2); }
+.rl-live-state.ok { color: #8ff0b4; }
+.rl-live-state.warn { color: #f0c88f; }
+.rl-live-chart { height: 130px; margin-top: 8px; }
+.live-badge { cursor: pointer; border: 0; margin-left: 0; margin-right: 8px; font: inherit; font-size: 11px; }

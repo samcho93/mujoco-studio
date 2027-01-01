@@ -26,6 +26,16 @@ python train.py --steps 1000000      # 학습 → policy.onnx
 python play.py                       # 데스크톱 뷰어로 보기
 ```
 
+## 학습하는 동안 실시간으로 보기
+
+`train.py` 는 학습하는 동안 이 컴퓨터에서만 열리는 작은 서버(`http://127.0.0.1:8765`)를 띄우고, 20초마다 최신 정책을 올립니다.
+MuJoCo Studio 에서 같은 모델을 열고 **🧠 강화학습 → 🎓 학습 → 📡 학습 실시간 보기 → 연결** 을 누르면:
+
+- 새 정책이 나올 때마다 3D 화면의 로봇이 그 정책으로 바뀝니다 (다음 에피소드부터)
+- 학습 곡선(평균 보상·평균 길이)과 진행률이 보입니다
+
+`--live-every 10` 으로 간격을, `--live-port 8766` 으로 포트를 바꿀 수 있고, `--live-port 0` 이면 끕니다.
+
 ## 파일
 
 | 파일 | 내용 |
@@ -33,7 +43,8 @@ python play.py                       # 데스크톱 뷰어로 보기
 | `env.json` | 과제 명세: 관측·행동·보상·종료·랜덤화 (Studio 에서 만든 것) |
 | `model/` | MuJoCo 모델 (MJCF 와 메시 파일) |
 | `studio_env.py` | Gymnasium 환경. Studio 와 같은 식으로 관측·보상을 계산 |
-| `train.py` | PPO 학습 (Stable-Baselines3). `--steps`, `--envs`, `--net`, `--resume` |
+| `train.py` | PPO 학습 (Stable-Baselines3). `--steps`, `--envs`, `--net`, `--resume`, `--live-port` |
+| `live.py` | 학습 실시간 보기 서버 (train.py 가 자동으로 켬) |
 | `export_onnx.py` | 학습 결과(runs/폴더)를 `policy.onnx` 로 다시 내보내기 |
 | `play.py` | 정책을 MuJoCo 데스크톱 뷰어로 재생 |
 | `check_env.py` | `reference.json`(브라우저가 만든 기준 궤적)과 비교 |
