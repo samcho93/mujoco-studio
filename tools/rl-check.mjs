@@ -2,6 +2,7 @@
 //
 //   node tools/rl-check.mjs asset:cart-pole --out 폴더 [--preset balance]     기본 명세(env.json)·기준 궤적(reference.json)·모델 내보내기
 //   node tools/rl-check.mjs model.xml --out 폴더 [--spec env.json]
+//   --gait 1   발을 자동으로 찾고 보행 보상(발 공중 시간·보행 박자)이 없으면 더함
 //   node tools/rl-check.mjs asset:cart-pole --spec 폴더/env.json --onnx 폴더/policy.onnx [--episodes 10]   정책 평가
 //
 // 내보낸 폴더에서  python check_env.py  로 Python 환경과 값을 비교할 수 있다 (python/rl 의 파일을 복사해 둠).
@@ -11,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const pos = [], opt = { out: '', preset: '', spec: '', onnx: '', episodes: '10', steps: '100' };
+const pos = [], opt = { out: '', preset: '', spec: '', onnx: '', episodes: '10', steps: '100', gait: '' };
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
   if (!a.startsWith('--')) { pos.push(a); continue; }
@@ -58,6 +59,13 @@ if (opt.spec) {
   for (const i of r.issues) console.warn('⚠ ' + i);
   spec = r.spec;
 } else spec = rl.defaultSpec(M, m, opt.preset || undefined);
+if (opt.gait && !spec.reward.some((t) => t.type === 'gait' || t.type === 'feet_air_time')) {
+  spec.reward.push({ type: 'feet_air_time', weight: 1, target: 0.25 }, { type: 'gait', weight: 0.5 });
+}
+if ((!spec.feet || !spec.feet.length) && spec.reward.some((t) => t.type === 'gait' || t.type === 'feet_air_time')) {
+  spec.feet = rl.detectFeet(M, m, spec);
+  console.log('발 자동 찾기: ' + JSON.stringify(spec.feet));
+}
 
 const env = new rl.RlEnv(M, m, spec, undefined, 1);
 console.log(`MuJoCo ${M.mj_versionString()} · 프리셋 ${spec.preset} · 관측 ${env.obsDim} · 행동 ${env.actDim} · 제어 ${(env.ctrlDt * 1000).toFixed(0)} ms · 최대 ${env.maxSteps} 스텝`);

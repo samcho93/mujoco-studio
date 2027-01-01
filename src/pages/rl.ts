@@ -13,7 +13,7 @@ import { go } from '../core/actions';
 import {
   type RlSpec, type ObsType, type RewType, type Preset, type Axis, type StepInfo,
   defaultSpec, sanitizeSpec, suggestPreset, RlEnv, evaluatePolicy, obsLabels, mulberry32,
-  OBS_LABEL, REW_LABEL, REW_PENALTY, PRESET_LABEL, freeRoot, bodyName, siteName, actName, homeCtrl,
+  OBS_LABEL, REW_LABEL, REW_PENALTY, PRESET_LABEL, freeRoot, bodyName, siteName, actName, homeCtrl, detectFeet,
 } from '../core/rl';
 import { OnnxModel } from '../core/onnx';
 import { ViewRunner, POLICY_PATH, SPEC_PATH, loadWorkspacePolicy, policyEnvSpec, type ActFn } from '../ui/rlDriver';
@@ -24,12 +24,15 @@ type Source = 'zero' | 'random' | 'policy';
 const SOURCE_LABEL: Record<Source, string> = { zero: '0 행동 (기본 자세 유지)', random: '무작위 행동', policy: '🧠 학습된 정책' };
 const OBS_ORDER: ObsType[] = ['joint_pos', 'joint_vel', 'body_height', 'body_gravity', 'root_linvel', 'root_angvel', 'last_action', 'phase', 'sensors', 'target_delta'];
 const OBS_DEFAULT_SCALE: Partial<Record<ObsType, number>> = { joint_vel: 0.1, root_angvel: 0.25 };
-const REW_ORDER: RewType[] = ['forward_vel', 'alive', 'upright', 'height', 'pose', 'reach', 'lateral_vel', 'vertical_vel', 'yaw_rate', 'action_l2', 'action_rate', 'joint_vel', 'energy'];
-const REW_PARAMS: Partial<Record<RewType, { target?: string; sigma?: string }>> = {
-  forward_vel: { target: '목표 속도 m/s (0 = 빠를수록 좋음)', sigma: '허용 폭 m/s' },
+const REW_ORDER: RewType[] = ['forward_vel', 'alive', 'upright', 'height', 'pose', 'reach', 'feet_air_time', 'gait', 'lateral_vel', 'vertical_vel', 'yaw_rate', 'action_l2', 'action_rate', 'joint_vel', 'energy'];
+const REW_PARAMS: Partial<Record<RewType, { target?: string; sigma?: string; window?: string }>> = {
+  forward_vel: { target: '목표 속도 m/s (0 = 빠를수록 좋음)', sigma: '허용 폭 m/s', window: '평균 창 s — 최근 이 시간 동안의 평균 속도로 잼 (0 = 순간 속도). 앞뒤로 흔들기만 해서 점수를 얻는 것을 막습니다 (보행 로봇은 0.5 권장)' },
   height: { target: '목표 높이 m' },
   reach: { sigma: '폭 m (0 = −거리, >0 = exp 보너스)' },
+  feet_air_time: { target: '목표 공중 시간 s — 발이 땅에 닿을 때 (공중에 있던 시간 − 목표)를 받음. 짧게 종종걸음하면 벌점' },
+  gait: { target: '주기 s — 0 이면 보행 박자 관측의 주기. 발마다 정한 위상에 맞게 디디고 들면 +1 (발 수로 나눔)' },
 };
+const GAIT_REW = (t: string) => t === 'feet_air_time' || t === 'gait';
 const specKey = (s: any) => { const { model: _m, name: _n, ...rest } = s ?? {}; return JSON.stringify(rest); };
 
 export const rlPage: Page = {
@@ -319,6 +322,25 @@ export const rlPage: Page = {
       box.appendChild(panel(`관측 — ${labels.length}개`, 'rl', obsBox,
         h('details', null, h('summary', { class: 'muted small' }, '관측 벡터 순서 보기'), h('pre', { class: 'rl-pre' }, labels.map((l, i) => `${i}: ${l}`).join('\n'))),
         h('p', { class: 'muted small' }, '실제 로봇에서도 잴 수 있는 값만 고르면 학습한 정책을 로봇에 옮기기 쉽습니다 (예: 관절 엔코더, IMU 기울기·각속도).')));
+      // 발 (보행 보상)
+      if (s.feet?.length || s.reward.some((t) => GAIT_REW(t.type))) {
+        const feet = (s.feet ??= []);
+        const rows = h('div');
+        feet.forEach((f, i) => rows.appendChild(h('div', { class: 'field-row' },
+          select(bodyOptions(m).slice(1), f.body, (v) => { f.body = v; changed(); }),
+          h('span', { class: 'muted small', tip: '보행 박자 한 주기 안에서 이 발을 드는 시점 (0~1). 0.5 차이 = 번갈아 딛기' }, '위상'),
+          num(f.offset, (v) => { f.offset = Math.max(0, Math.min(1, v)); changed(false); }, { step: 0.25, min: 0, max: 1, width: '60px' }),
+          h('button', { class: 'icon-btn small', tip: '이 발 빼기', onclick: () => { feet.splice(i, 1); changed(); } }, '✕'))));
+        box.appendChild(panel(`발 (보행 보상) — ${feet.length}개`, 'rl', rows,
+          h('div', { class: 'row gap' },
+            h('button', { class: 'btn small', onclick: () => { feet.push({ body: bodyName(m, Math.max(1, m.nbody - 1)), offset: feet.length % 2 ? 0.5 : 0 }); changed(); } }, '+ 발 추가'),
+            h('button', { class: 'btn small', tip: '몸통 아래 끝 바디 중 가장 낮은 것을 발로 잡고 위상을 정합니다 (2개: 좌우 번갈아, 4개: 대각선 짝)', onclick: () => {
+              const f = detectFeet(M, m, s);
+              if (!f.length) { toast('발을 찾지 못했습니다', 'warn'); return; }
+              s.feet = f; changed(); toast(`발 ${f.length}개: ${f.map((x) => x.body).join(', ')}`, 'ok');
+            } }, '자동 찾기')),
+          h('p', { class: 'muted small' }, '발 바디(와 그 아래 바디)의 geom 이 바닥에 닿으면 \'디딤\' 으로 봅니다. 보행 보상 — 발 공중 시간(발을 충분히 들었다 내리기), 보행 박자 맞추기(정한 위상대로 번갈아 딛기) — 이 이 목록을 씁니다.')));
+      }
       // 목표 범위
       if (s.target) {
         const t = s.target;
@@ -340,16 +362,32 @@ export const rlPage: Page = {
             h('button', { class: 'icon-btn small', tip: '이 항 지우기', onclick: () => { s.reward.splice(idx, 1); changed(); } }, '✕')),
           h('div', { class: 'field-row' }, h('span', null, '가중치'), num(t.weight, (v) => { t.weight = v; changed(false); }, { step: 0.05, width: '70px' }),
             p.target ? h('span', { class: 'muted small', tip: p.target }, p.target.split(' ')[0]) : null, p.target ? num(t.target ?? 0, (v) => { t.target = v; changed(false); }, { step: 0.05, width: '64px' }) : null,
-            p.sigma ? h('span', { class: 'muted small', tip: p.sigma }, '폭') : null, p.sigma ? num(t.sigma ?? 0, (v) => { t.sigma = Math.max(0, v); changed(false); }, { step: 0.01, min: 0, width: '64px' }) : null)));
+            p.sigma ? h('span', { class: 'muted small', tip: p.sigma }, '폭') : null, p.sigma ? num(t.sigma ?? 0, (v) => { t.sigma = Math.max(0, v); changed(false); }, { step: 0.01, min: 0, width: '64px' }) : null),
+          p.window ? h('div', { class: 'field-row' }, h('span', { class: 'muted small', tip: p.window }, '평균 창'), num(t.window ?? 0, (v) => { t.window = Math.max(0, v); changed(); }, { step: 0.1, min: 0, width: '64px' }), h('span', { class: 'muted small' }, '초')) : null,
+          GAIT_REW(t.type) && !s.feet?.length ? h('div', { class: 'small', style: 'color:#f0c88f' }, '⚠ 발이 정해지지 않아 0 입니다 — 과제 탭의 \'발\' 에서 고르세요') : null));
       });
       const addSel = h('select', { class: 'input' }, h('option', { value: '' }, '+ 보상 항 추가…'), ...REW_ORDER.map((t) => h('option', { value: t }, REW_LABEL[t]))) as HTMLSelectElement;
       addSel.onchange = () => {
         const t = addSel.value as RewType;
         if (!t) return;
         const def: any = { type: t, weight: REW_PENALTY.has(t) ? 0.1 : 1 };
-        if (t === 'forward_vel') { def.target = 0.3; def.sigma = 0.2; }
+        if (t === 'forward_vel') { def.target = 0.3; def.sigma = 0.2; def.window = 0.5; }
         if (t === 'height') def.target = runner ? +runner.env.data.xpos[3 * Math.max(0, m.nbody > 1 ? 1 : 0) + 2].toFixed(3) : 0.3;
         if (t === 'reach') def.sigma = 0.05;
+        if (t === 'feet_air_time') { def.target = 0.25; def.weight = 1; }
+        if (t === 'gait') { def.target = 0; def.weight = 0.5; }
+        if (GAIT_REW(t)) {
+          if (!s.feet?.length) {
+            s.feet = detectFeet(M, m, s);
+            if (s.feet.length) toast(`발 ${s.feet.length}개를 자동으로 찾았습니다: ${s.feet.map((f) => f.body).join(', ')} — 과제 탭에서 고칠 수 있습니다`, 'ok', 6000);
+            else toast('발을 찾지 못했습니다 — 과제 탭의 \'발\' 에서 직접 고르세요', 'warn', 6000);
+          }
+          if (t === 'gait' && !s.obs.some((o) => o.type === 'phase')) {
+            s.obs.push({ type: 'phase', period: 0.8 });
+            s.obs.sort((a, b) => OBS_ORDER.indexOf(a.type) - OBS_ORDER.indexOf(b.type));
+            toast('보행 박자에 맞추려면 정책이 박자를 알아야 해서 \'보행 박자\' 관측(주기 0.8 초)을 켰습니다', 'ok', 6000);
+          }
+        }
         s.reward.push(def);
         changed();
       };

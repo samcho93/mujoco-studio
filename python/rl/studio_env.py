@@ -46,6 +46,20 @@ def _free_root(m) -> int:
     return -1
 
 
+def _leg_root(m) -> int:
+    """걷는 로봇의 몸통 (rl.ts legRoot 와 같음): free joint 바디, 없으면 위아래 slide 관절이 달린 최상위 바디"""
+    r = _free_root(m)
+    if r >= 0:
+        return r
+    for b in range(1, m.nbody):
+        if m.body_parentid[b] != 0 or not _has_limbs(m, b):
+            continue
+        for j in range(m.body_jntadr[b], m.body_jntadr[b] + m.body_jntnum[b]):
+            if m.jnt_type[j] == mujoco.mjtJoint.mjJNT_SLIDE and abs(m.jnt_axis[j][2]) > 0.5:
+                return b
+    return -1
+
+
 def _rl_joints(m) -> list[int]:
     return [j for j in range(m.njnt) if m.jnt_type[j] in (mujoco.mjtJoint.mjJNT_SLIDE, mujoco.mjtJoint.mjJNT_HINGE)]
 
@@ -97,6 +111,36 @@ class StudioEnv(gym.Env):
         self.steps = 0
         self.ret = 0.0
         self.q_ref = np.zeros(len(self.jq))
+        # 발 (보행 보상): 발 바디와 그 아래 바디 → 발 번호
+        self.foot_of = np.full(m.nbody, -1, dtype=int)
+        self.foot_off = []
+        for f in s.get("feet") or []:
+            fb = _find(m, mujoco.mjtObj.mjOBJ_BODY, f.get("body", ""))
+            if fb <= 0:
+                continue
+            k = len(self.foot_off)
+            self.foot_off.append(float(f.get("offset") or 0.0))
+            for bb in range(fb, m.nbody):
+                q = bb
+                while q > 0 and q != fb:
+                    q = m.body_parentid[q]
+                if q == fb and self.foot_of[bb] < 0:
+                    self.foot_of[bb] = k
+        lr = _leg_root(m)
+        top = self.root if self.root >= 0 else (lr if lr >= 0 else self.body)
+        self.robot_top = int(m.body_rootid[top]) if top > 0 else -1
+        self.air_time = np.zeros(len(self.foot_off))
+        self.in_contact = np.ones(len(self.foot_off), dtype=bool)
+        ph = next((o for o in s["obs"] if o["type"] == "phase"), None)
+        self.phase_period = (ph.get("period") or 1.0) if ph else 1.0
+        if self.phase_period <= 0:
+            self.phase_period = 1.0
+        self.pos_hist = []
+        self.hist_max = 0
+        for t in s["reward"]:
+            if t["type"] == "forward_vel" and (t.get("window") or 0) > 0:
+                self.hist_max = max(self.hist_max, max(1, int(round(t["window"] / self.ctrl_dt))))
+        self.need_feet = len(self.foot_off) > 0 and any(t["type"] in ("feet_air_time", "gait") for t in s["reward"])
         self._reset_nominal()
         self.prev_pos = self._pos()
         self.prev_yaw = self._yaw()
@@ -120,6 +164,28 @@ class StudioEnv(gym.Env):
         if self.site >= 0:
             return self.data.site_xpos[self.site].copy()
         return self._pos()
+
+    def foot_contacts(self):
+        """발마다 로봇 밖(바닥·물체)에 닿아 있는지"""
+        n = len(self.foot_off)
+        out = np.zeros(n, dtype=bool)
+        m, d = self.model, self.data
+        for i in range(d.ncon):
+            c = d.contact[i]
+            b1, b2 = m.geom_bodyid[c.geom1], m.geom_bodyid[c.geom2]
+            f1, f2 = self.foot_of[b1], self.foot_of[b2]
+            if f1 >= 0 and m.body_rootid[b2] != self.robot_top:
+                out[f1] = True
+            if f2 >= 0 and m.body_rootid[b1] != self.robot_top:
+                out[f2] = True
+        return out
+
+    def _reset_feet(self):
+        self.pos_hist = [self._pos()]
+        if not self.need_feet:
+            return
+        self.in_contact = self.foot_contacts()
+        self.air_time[:] = 0.0
 
     # ---------- 리셋 ----------
     def _reset_nominal(self):
@@ -171,6 +237,7 @@ class StudioEnv(gym.Env):
         self.prev_action[:] = 0
         self.prev_pos = self._pos()
         self.prev_yaw = self._yaw()
+        self._reset_feet()
         return self._observe().astype(np.float32), {}
 
     # ---------- 관측 ----------
@@ -231,6 +298,11 @@ class StudioEnv(gym.Env):
         ax, ay = AXIS.get(s.get("axis", "x"), AXIS["x"])
         terms: dict[str, float] = {}
         reward = 0.0
+        con = self.foot_contacts() if self.need_feet else None
+        if self.hist_max:
+            self.pos_hist.append(p.copy())
+            if len(self.pos_hist) > self.hist_max + 1:
+                self.pos_hist.pop(0)
         for t in s["reward"]:
             k = t["type"]
             r = 0.0
@@ -238,6 +310,12 @@ class StudioEnv(gym.Env):
                 r = 1.0
             elif k == "forward_vel":
                 fv = v[0] * ax + v[1] * ay
+                win = t.get("window") or 0.0
+                if win > 0 and len(self.pos_hist) > 1:
+                    W = max(1, int(round(win / dt)))
+                    kk = min(W, len(self.pos_hist) - 1)
+                    q = self.pos_hist[-1 - kk]
+                    fv = ((p[0] - q[0]) * ax + (p[1] - q[1]) * ay) / (kk * dt)
                 tg = t.get("target") or 0.0
                 sg = t.get("sigma") or 0.25
                 r = math.exp(-((fv - tg) / sg) ** 2) if tg > 0 else fv
@@ -269,9 +347,35 @@ class StudioEnv(gym.Env):
                 dist = float(np.linalg.norm(self.effector() - self.target))
                 sg = t.get("sigma") or 0.0
                 r = math.exp(-(dist / sg) ** 2) if sg > 0 else -dist
+            elif k == "feet_air_time":
+                if con is not None:
+                    T = t.get("target") or 0.0
+                    T = T if T > 0 else 0.25
+                    for i in range(len(con)):
+                        if con[i] and not self.in_contact[i]:
+                            r += min(self.air_time[i], 2 * T) - T
+            elif k == "gait":
+                if con is not None:
+                    T = t.get("target") or 0.0
+                    T = T if T > 0 else self.phase_period
+                    u = (self.steps * dt) / T
+                    ok = 0
+                    for i in range(len(con)):
+                        x = u + self.foot_off[i]
+                        ph = x - math.floor(x)
+                        if bool(con[i]) == (ph >= 0.5):
+                            ok += 1
+                    r = ok / len(con)
             w = t["weight"] * r
             terms[k] = terms.get(k, 0.0) + w
             reward += w
+        if con is not None:
+            for i in range(len(con)):
+                if con[i]:
+                    self.air_time[i] = 0.0
+                else:
+                    self.air_time[i] += dt
+                self.in_contact[i] = bool(con[i])
         term = s["term"]
         bad = not np.all(np.isfinite(d.qpos))
         terminated, reason = False, ""

@@ -8,11 +8,12 @@ export type ObsType =
   | 'last_action' | 'phase' | 'sensors' | 'target_delta';
 export type RewType =
   | 'alive' | 'forward_vel' | 'lateral_vel' | 'vertical_vel' | 'upright' | 'height' | 'yaw_rate'
-  | 'pose' | 'action_l2' | 'action_rate' | 'joint_vel' | 'energy' | 'reach';
+  | 'pose' | 'action_l2' | 'action_rate' | 'joint_vel' | 'energy' | 'reach' | 'feet_air_time' | 'gait';
 export type Axis = 'x' | '-x' | 'y' | '-y';
 
 export interface ObsTerm { type: ObsType; scale?: number; period?: number }
-export interface RewTerm { type: RewType; weight: number; target?: number; sigma?: number }
+/** window: 전진 속도를 최근 window 초 동안의 평균으로 잼 (0·없음 = 한 제어 주기). 앞뒤로 흔들기만 해서 점수를 얻는 것을 막음 */
+export interface RewTerm { type: RewType; weight: number; target?: number; sigma?: number; window?: number }
 
 export interface RlSpec {
   version: 1;
@@ -39,6 +40,8 @@ export interface RlSpec {
   target: { min: number[]; max: number[] } | null;
   /** 도메인 랜덤화: 마찰·질량 배율 범위, 밀기(기준 바디 수평 속도에 ±push_v 를 push_every 초마다 더함) */
   random: { friction: number[] | null; mass: number[] | null; push_v: number; push_every: number };
+  /** 발 (보행 보상용): 바디 이름과 보행 박자 안의 위상(0~1, 0.5 차이 = 번갈아). 발 바디와 그 아래 바디의 geom 이 로봇 밖(바닥 등)에 닿으면 '디딤' */
+  feet?: { body: string; offset: number }[];
 }
 
 export const OBS_LABEL: Record<ObsType, string> = {
@@ -67,6 +70,8 @@ export const REW_LABEL: Record<RewType, string> = {
   joint_vel: '관절 속도 (−Σqd²)',
   energy: '에너지 (−Σ|힘×속도|)',
   reach: '목표 도달',
+  feet_air_time: '발 공중 시간 (착지 때 +공중시간−목표)',
+  gait: '보행 박자 맞추기 (디딤·들림 일치 비율)',
 };
 /** 보상 항의 부호가 '벌점' 인지 (UI 표시용) */
 export const REW_PENALTY = new Set<RewType>(['lateral_vel', 'vertical_vel', 'height', 'yaw_rate', 'pose', 'action_l2', 'action_rate', 'joint_vel', 'energy']);
@@ -199,6 +204,36 @@ export function homeCtrl(M: any, m: any, key: number, names: string[]): number[]
   }));
 }
 
+/** 발 자동 찾기: 몸통 아래 끝 바디(자식 없음, geom 있음) 중 시작 자세에서 가장 낮은 쪽.
+ * 위상: 발 2개 → 왼쪽 0 / 오른쪽 0.5, 4개 → 대각선 짝(트롯), 그 밖 → 고르게 나눔 */
+export function detectFeet(M: any, m: any, spec: RlSpec): { body: string; offset: number }[] {
+  let r = legRoot(m);
+  if (r < 0) r = findBody(m, spec.body);
+  if (r <= 0) return [];
+  const parentSet = new Set<number>();
+  for (let b = 1; b < m.nbody; b++) parentSet.add(m.body_parentid[b]);
+  const under = (b: number) => { let q = m.body_parentid[b]; while (q > 0) { if (q === r) return true; q = m.body_parentid[q]; } return false; };
+  const leaves: number[] = [];
+  for (let b = 1; b < m.nbody; b++) if (b !== r && under(b) && !parentSet.has(b) && m.body_geomnum[b] > 0) leaves.push(b);
+  if (!leaves.length) return [];
+  const [ax, ay] = AXIS[spec.axis] ?? AXIS.x;
+  return withResetData(M, m, spec.init.key, (d) => {
+    const z = leaves.map((b) => d.xpos[3 * b + 2]);
+    const minZ = Math.min(...z), comZ = d.subtree_com[3 * r + 2];
+    const feet = leaves.filter((_, i) => z[i] <= minZ + 0.25 * Math.max(0, comZ - minZ) + 1e-4);
+    const rel = feet.map((b) => {
+      const dx = d.xpos[3 * b] - d.xpos[3 * r], dy = d.xpos[3 * b + 1] - d.xpos[3 * r + 1];
+      return { fwd: dx * ax + dy * ay, lat: -dx * ay + dy * ax };
+    });
+    return feet.map((b, i) => {
+      let off = feet.length > 1 ? i / feet.length : 0;
+      if (feet.length === 2) off = rel[i].lat >= 0 ? 0 : 0.5;
+      else if (feet.length === 4) off = rel[i].fwd * rel[i].lat >= 0 ? 0 : 0.5;
+      return { body: bodyName(m, b), offset: off };
+    });
+  });
+}
+
 export function defaultSpec(M: any, m: any, preset: Preset = suggestPreset(m)): RlSpec {
   const ts = m.opt.timestep;
   const key = m.nkey > 0 ? 0 : -1;
@@ -230,7 +265,7 @@ export function defaultSpec(M: any, m: any, preset: Preset = suggestPreset(m)): 
     if (preset === 'walk') {
       spec.obs.push({ type: 'phase', period: 0.8 });
       spec.reward = [
-        { type: 'forward_vel', weight: 2, target: 0.3, sigma: 0.2 },
+        { type: 'forward_vel', weight: 2, target: 0.3, sigma: 0.2, window: 0.5 },
         { type: 'alive', weight: 0.2 },
         { type: 'upright', weight: 0.5 },
         { type: 'lateral_vel', weight: 0.5 },
@@ -295,6 +330,11 @@ export function sanitizeSpec(M: any, m: any, raw: any): { spec: RlSpec; issues: 
   s.frame_skip = Math.max(1, Math.round(s.frame_skip || 1));
   if (!Array.isArray(s.obs)) s.obs = base.obs;
   if (!Array.isArray(s.reward)) s.reward = base.reward;
+  if (s.feet !== undefined) {
+    const ok = Array.isArray(s.feet) ? s.feet.filter((f) => f && findBody(m, f.body) > 0) : [];
+    if (ok.length !== (Array.isArray(s.feet) ? s.feet.length : 0)) issues.push('모델에 없는 발 바디를 뺐습니다');
+    s.feet = ok.map((f) => ({ body: f.body, offset: +f.offset || 0 }));
+  }
   if (s.obs.some((o) => o.type === 'root_linvel' || o.type === 'root_angvel') && freeRoot(m) < 0) {
     s.obs = s.obs.filter((o) => o.type !== 'root_linvel' && o.type !== 'root_angvel');
     issues.push('free joint 가 없어 몸통 속도 관측을 뺐습니다');
@@ -363,6 +403,17 @@ export class RlEnv {
   private t0 = 0;
   private nominal: { friction: Float64Array; mass: Float64Array; inertia: Float64Array } | null = null;
   private pushEvery: number;
+  // 발 (보행 보상)
+  private footOf: Int32Array;
+  private footOff: number[];
+  private robotTop: number;
+  private airTime: number[];
+  private inContact: boolean[];
+  private phasePeriod: number;
+  private needFeet: boolean;
+  /** 제어 주기 경계마다의 기준 바디 위치 (전진 속도 평균 창용) */
+  private posHist: number[][] = [];
+  private histMax = 0;
 
   constructor(M: any, model: any, spec: RlSpec, data?: any, seed = 1) {
     this.M = M;
@@ -395,6 +446,28 @@ export class RlEnv {
     const jq = this.jQ, k = spec.init.key;
     this.qRef = withResetData(M, m, k, (d) => Float64Array.from(jq, (a) => d.qpos[a]));
     if (spec.target) this.target = [0, 1, 2].map((i) => (spec.target!.min[i] + spec.target!.max[i]) / 2);
+    // 발: 발 바디와 그 아래 바디 → 발 번호
+    this.footOf = new Int32Array(m.nbody).fill(-1);
+    this.footOff = [];
+    for (const f of spec.feet ?? []) {
+      const fb = findBody(m, f.body);
+      if (fb <= 0) continue;
+      const k = this.footOff.length;
+      this.footOff.push(+f.offset || 0);
+      for (let b = fb; b < m.nbody; b++) {
+        let q = b;
+        while (q > 0 && q !== fb) q = m.body_parentid[q];
+        if (q === fb && this.footOf[b] < 0) this.footOf[b] = k;
+      }
+    }
+    const topOf = this.root >= 0 ? this.root : legRoot(m) >= 0 ? legRoot(m) : this.body;
+    this.robotTop = topOf > 0 ? m.body_rootid[topOf] : -1;
+    this.airTime = this.footOff.map(() => 0);
+    this.inContact = this.footOff.map(() => true);
+    const ph = spec.obs.find((o) => o.type === 'phase');
+    this.phasePeriod = ph?.period && ph.period > 0 ? ph.period : 1;
+    for (const t of spec.reward) if (t.type === 'forward_vel' && t.window && t.window > 0) this.histMax = Math.max(this.histMax, Math.max(1, Math.round(t.window / this.ctrlDt)));
+    this.needFeet = this.footOff.length > 0 && spec.reward.some((t) => t.type === 'feet_air_time' || t.type === 'gait');
     this.obsDim = this.observe().length;
   }
 
@@ -406,6 +479,7 @@ export class RlEnv {
     this.prevAction.fill(0);
     this.prevPos = this.posOf();
     this.prevYaw = this.yawOf();
+    this.resetFeet();
   }
 
   private posOf(): number[] {
@@ -424,6 +498,34 @@ export class RlEnv {
     const d = this.data;
     if (this.site >= 0) { const s = this.site; return [d.site_xpos[3 * s], d.site_xpos[3 * s + 1], d.site_xpos[3 * s + 2]]; }
     return this.posOf();
+  }
+
+  /** 발마다 로봇 밖(바닥·물체)에 닿아 있는지 */
+  footContacts(): boolean[] {
+    const n = this.footOff.length, out: boolean[] = new Array(n).fill(false);
+    const m = this.model, d = this.data, nc = d.ncon;
+    if (!n || !nc) return out;
+    let vec: any = null;
+    try {
+      vec = d.contact;
+      for (let i = 0; i < nc; i++) {
+        const c = vec.get(i);
+        if (!c) continue;
+        const g1 = c.geom1, g2 = c.geom2;
+        c.delete?.();
+        const b1 = m.geom_bodyid[g1], b2 = m.geom_bodyid[g2];
+        const f1 = this.footOf[b1], f2 = this.footOf[b2];
+        if (f1 >= 0 && m.body_rootid[b2] !== this.robotTop) out[f1] = true;
+        if (f2 >= 0 && m.body_rootid[b1] !== this.robotTop) out[f2] = true;
+      }
+    } finally { vec?.delete?.(); }
+    return out;
+  }
+  private resetFeet() {
+    this.posHist = [this.posOf()];
+    if (!this.needFeet) return;
+    this.inContact = this.footContacts();
+    this.airTime.fill(0);
   }
 
   /** 랜덤화 없이 시작 자세로 (기준 관절값 qRef 기록) */
@@ -455,6 +557,7 @@ export class RlEnv {
     this.prevAction.fill(0);
     this.prevPos = this.posOf();
     this.prevYaw = this.yawOf();
+    this.resetFeet();
     return this.observe();
   }
 
@@ -546,12 +649,19 @@ export class RlEnv {
     const [ax, ay] = AXIS[s.axis] ?? AXIS.x;
     const terms: Record<string, number> = {};
     let reward = 0;
+    const con = this.needFeet ? this.footContacts() : null;
+    if (this.histMax) { this.posHist.push(p); if (this.posHist.length > this.histMax + 1) this.posHist.shift(); }
     s.reward.forEach((t) => {
       let r = 0;
       switch (t.type) {
         case 'alive': r = 1; break;
         case 'forward_vel': {
-          const fv = v[0] * ax + v[1] * ay;
+          let fv = v[0] * ax + v[1] * ay;
+          const W = t.window && t.window > 0 ? Math.max(1, Math.round(t.window / dt)) : 0;
+          if (W && this.posHist.length > 1) {
+            const k = Math.min(W, this.posHist.length - 1), q = this.posHist[this.posHist.length - 1 - k];
+            fv = ((p[0] - q[0]) * ax + (p[1] - q[1]) * ay) / (k * dt);
+          }
           const tg = t.target ?? 0, sg = t.sigma && t.sigma > 0 ? t.sigma : 0.25;
           r = tg > 0 ? Math.exp(-(((fv - tg) / sg) ** 2)) : fv;
           break;
@@ -572,11 +682,35 @@ export class RlEnv {
           r = t.sigma && t.sigma > 0 ? Math.exp(-((dist / t.sigma) ** 2)) : -dist;
           break;
         }
+        case 'feet_air_time': {
+          if (!con) break;
+          const T = t.target && t.target > 0 ? t.target : 0.25;
+          for (let k = 0; k < con.length; k++) if (con[k] && !this.inContact[k]) r += Math.min(this.airTime[k], 2 * T) - T;
+          break;
+        }
+        case 'gait': {
+          if (!con) break;
+          const T = t.target && t.target > 0 ? t.target : this.phasePeriod;
+          const u = (this.steps * dt) / T;
+          let ok = 0;
+          for (let k = 0; k < con.length; k++) {
+            const x = u + this.footOff[k], ph = x - Math.floor(x);
+            if (con[k] === ph >= 0.5) ok++;
+          }
+          r = ok / con.length;
+          break;
+        }
       }
       const w = t.weight * r;
       terms[t.type] = (terms[t.type] ?? 0) + w;
       reward += w;
     });
+    if (con) {
+      for (let k = 0; k < con.length; k++) {
+        if (con[k]) this.airTime[k] = 0; else this.airTime[k] += dt;
+        this.inContact[k] = con[k];
+      }
+    }
     let terminated = false, reason = '';
     let bad = false;
     const q: Float64Array = d.qpos;
