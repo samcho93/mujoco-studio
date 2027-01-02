@@ -15,6 +15,8 @@ import { findElement, MjcfAttr } from '../data/mjcfRef';
 import { highlightXML } from '../ui/markdown';
 import { STARTERS, NEW_SCRIPT } from '../data/starters';
 import { checkSyntax } from '../core/scriptRuntime';
+import { aiChat } from '../ui/aiChat';
+import { extractAiBlock, applyAiBlock, lineDiff, diffHunks, diffStat } from '../core/mjcfEdit';
 import {
   XDoc, XNode, parseXML, attr, nums, nodeAt, ancestors, inside, setAttrs, insertChild, insertAfter, removeNode, moveNode,
   nodeSource, uniqueName, tagForMapping, nodeForName, compilerOf, readOrient, orientAttrs, fmtN, fmtV, lineOf, TAG_PREFIX,
@@ -104,7 +106,12 @@ export const editorPage: Page = {
 
     const inspEl = h('div', { class: 'ved-insp' });
     const refEl = h('div', { class: 'ref-panel' });
-    const rightTabs = tabs(['속성', '레퍼런스'], (i) => { inspEl.style.display = i === 0 ? '' : 'none'; refEl.style.display = i === 1 ? '' : 'none'; });
+    const aiEl = h('div', { class: 'ved-ai', style: 'display:none' });
+    let aiBuilt = false;
+    const rightTabs = tabs(['속성', '레퍼런스', '🤖 AI'], (i) => {
+      inspEl.style.display = i === 0 ? '' : 'none'; refEl.style.display = i === 1 ? '' : 'none'; aiEl.style.display = i === 2 ? '' : 'none';
+      if (i === 2 && !aiBuilt) { aiBuilt = true; buildAi(); }
+    });
     refEl.style.display = 'none';
     const edHost = h('div', { class: 'ed-host' });
     const consoleEl = h('div', { class: 'console' });
@@ -175,7 +182,7 @@ export const editorPage: Page = {
     const splitH = h('div', { class: 'ved-split-h', tip: '드래그해서 속성/코드 높이 조절' });
     const codeWrap = h('div', { class: 'ved-code' }, codeBar, edHost,
       h('div', { class: 'console-wrap' }, h('div', { class: 'console-head' }, h('b', null, '콘솔'), statusEl), consoleEl));
-    const topWrap = h('div', { class: 'ved-top' }, rightTabs, h('div', { class: 'ved-top-body' }, inspEl, refEl));
+    const topWrap = h('div', { class: 'ved-top' }, rightTabs, h('div', { class: 'ved-top-body' }, inspEl, refEl, aiEl));
     const rightEl = h('div', { class: 'ved-right' }, topWrap, splitH, codeWrap);
     const layout = h('div', { class: 'ved-layout' },
       h('div', { class: 'ved-left' }, leftTabs, outlineWrap, filesWrap),
@@ -943,6 +950,82 @@ export const editorPage: Page = {
       };
       ci.onchange = write; al.onchange = write;
       return h('div', { class: 'ved-row' }, h('label', null, '색상'), ci, al, attr(nd, 'rgba') ? null : h('span', { class: 'muted small' }, '(기본값)'));
+    }
+
+    // ------------------------------------------------------------ 🤖 AI 로 고치기
+    const AI_EX = [
+      '다리를 지금보다 20% 길게 해줘',
+      '몸통 색을 파란색으로 바꿔줘',
+      '선택한 바디에 카메라를 달아줘',
+      '모든 관절에 감쇠(damping)를 0.5 넣어줘',
+      '바닥과 조명을 추가해줘',
+      '관절마다 position 액추에이터를 달아줘',
+    ];
+    /** AI 의 수정을 지금 파일에 적용한 결과 (실패하면 오류 문장) */
+    function aiResult(block: string): { text: string } | { error: string } {
+      if (isScript()) return { error: '지금 연 파일이 스크립트입니다 — XML 파일을 열고 다시 시도하세요' };
+      const r = applyAiBlock(ed.value, block);
+      if ('error' in r) return r;
+      if (r.text === ed.value) return { error: '바뀐 내용이 없습니다' };
+      return { text: r.text };
+    }
+    async function aiCheck(block: string): Promise<string | null> {
+      const r = aiResult(block);
+      if ('error' in r) return r.error;
+      const pe = new DOMParser().parseFromString(r.text, 'application/xml').querySelector('parsererror');
+      if (pe) return 'XML 구문 오류: ' + (pe.textContent || '').replace(/\s+/g, ' ').slice(0, 300);
+      if (!/\.(xml|mjcf)$/i.test(current)) return null;
+      let c;
+      if (current === workspace.main) c = compileXML(r.text, workspace.files, workspace.main);
+      else { const f = new Map(workspace.files); f.set(current, new TextEncoder().encode(r.text)); c = compileXML(workspace.xml, f, workspace.main); }
+      return c.error ? '컴파일 오류: ' + c.error.slice(0, 600) : null;
+    }
+    function aiApply(block: string) {
+      const r = aiResult(block);
+      if ('error' in r) { toast('적용하지 못했습니다: ' + r.error, 'error', 6000); return; }
+      commit(r.text);
+      toast('AI 수정을 적용했습니다 — 되돌리려면 ↶ 취소 (Ctrl+Z)', 'ok', 3000);
+    }
+    function aiDiff(block: string) {
+      const r = aiResult(block);
+      if ('error' in r) { toast(r.error, 'error', 6000); return; }
+      const d = lineDiff(ed.value, r.text), st = diffStat(d);
+      const pre = h('div', { class: 'ai-diff' });
+      for (const l of diffHunks(d, 3)) {
+        if (!l) { pre.appendChild(h('div', { class: 'gap' }, '⋯')); continue; }
+        pre.appendChild(h('div', { class: l.op === '+' ? 'add' : l.op === '-' ? 'del' : '' },
+          h('span', { class: 'ln' }, String(l.op === '+' ? l.b : l.a)), h('span', { class: 'op' }, l.op), l.text || ' '));
+      }
+      modal({ title: `바뀌는 부분 — ${current} (+${st.add} −${st.del} 줄)`, body: pre, wide: true,
+        actions: [{ label: '닫기' }, { label: '✔ 적용', primary: true, onClick: () => aiApply(block) }] });
+    }
+    function aiContext(): string {
+      const L: string[] = [];
+      L.push(`프로젝트: ${workspace.name} · 메인 파일: ${workspace.main}`);
+      L.push(`지금 연 파일: ${current}${current === workspace.main ? ' (메인)' : ' (메인이 include 하는 파일일 수 있음)'}`);
+      const files = [...workspace.files.keys()];
+      L.push('', `## 프로젝트 파일 (${files.length}개)`);
+      L.push(files.slice(0, 300).map((f) => `${f} (${formatBytes(workspace.files.get(f)!.length)})`).join('\n') + (files.length > 300 ? `\n… 외 ${files.length - 300}개` : ''));
+      if (view.model) { const st = modelStats(view.model); L.push('', `## 마지막 컴파일: 바디 ${st.nbody}, 관절 ${st.njnt}, geom ${st.ngeom}, 액추에이터 ${st.nu}, 센서 ${st.nsensor}, 자유도 ${st.nv}, 총 질량 ${st.totalMass.toFixed(3)} kg`); }
+      const cons = consoleEl.textContent?.trim();
+      if (cons && !cons.startsWith('✔')) L.push('', '## 콘솔 (지금 오류)', cons.slice(0, 1500));
+      if (sel && isMain() && !dirty) L.push('', `## 사용자가 지금 선택한 요소 (<${sel.tag}${attr(sel, 'name') ? ` name="${attr(sel, 'name')}"` : ''}>, ${lineOf(doc.text, sel.start)}번째 줄) — "선택한 것"은 이것을 말함`, '```xml', nodeSource(doc.text, sel).slice(0, 6000), '```');
+      L.push('', `## 지금 파일 원문 (${current})`, '```xml', ed.value, '```');
+      return L.join('\n');
+    }
+    function buildAi() {
+      add(aiEl, h('div', { class: 'ved-ai-body' },
+        aiChat({
+          mode: 'mjcf', key: 'm:' + workspace.name, examples: AI_EX,
+          extract: extractAiBlock, check: aiCheck, context: aiContext,
+          apply: (block, now) => (now ? aiApply(block) : aiDiff(block)),
+          summary: (block) => { const r = aiResult(block); if ('error' in r) return null; const st = diffStat(lineDiff(ed.value, r.text)); return `+${st.add} −${st.del} 줄`; },
+          labels: {
+            run: '✔ 적용', only: '바뀌는 부분 보기', ok: '✓ 컴파일 통과', checking: '적용해서 컴파일해 보는 중…',
+            placeholder: '예: 다리를 20% 길게, 몸통을 파란색으로 (Enter 보내기 · Shift+Enter 줄바꿈)',
+            intro: '바꾸고 싶은 모양을 말로 설명하면 Claude가 지금 파일을 보고 수정안을 만듭니다. 앱이 먼저 적용·컴파일해 본 뒤 결과를 보여 주고, ✔ 적용을 눌러야 파일이 바뀝니다 (되돌리기: ↶ 취소). 3D 화면이나 구조에서 요소를 선택한 뒤 "선택한 것"이라고 말해도 됩니다.',
+          },
+        })));
     }
 
     function showRef() {

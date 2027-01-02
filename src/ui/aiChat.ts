@@ -3,7 +3,7 @@
 import { h, clear, toast } from './dom';
 import { renderMarkdown } from './markdown';
 
-export type AiMode = 'script' | 'builder';
+export type AiMode = 'script' | 'builder' | 'mjcf';
 interface Msg { role: 'user' | 'assistant'; text: string; auto?: boolean; block?: string; check?: string | null; meta?: string; error?: boolean }
 
 export interface AiChatOpts {
@@ -17,6 +17,12 @@ export interface AiChatOpts {
   /** 코드 블록 적용 (run = 바로 실행) */
   apply: (block: string, run: boolean) => void;
   examples: string[];
+  /** 답에서 적용할 블록 꺼내기 (기본: script = js, builder = json 코드 블록) */
+  extract?: (text: string) => string | null;
+  /** 블록 한 줄 요약 (예: '+3 −1 줄') */
+  summary?: (block: string) => string | null;
+  /** 버튼·안내 문구 바꾸기 */
+  labels?: { run?: string; only?: string; ok?: string; checking?: string; placeholder?: string; intro?: string };
 }
 
 const BRIDGE = () => localStorage.getItem('aiBridge') || 'http://127.0.0.1:47321';
@@ -49,9 +55,11 @@ export function codeBlock(text: string, lang: 'js' | 'json'): string | null {
 export function aiChat(o: AiChatOpts): HTMLElement {
   const msgs = convs.get(o.key) ?? (convs.set(o.key, []), convs.get(o.key)!);
   const lang = o.mode === 'script' ? 'js' : 'json';
+  const extract = o.extract ?? ((t: string) => codeBlock(t, lang));
+  const lb = o.labels ?? {};
   const statusEl = h('div', { class: 'ai-status small' });
   const list = h('div', { class: 'ai-msgs' });
-  const input = h('textarea', { class: 'input ai-input', rows: 2, placeholder: o.mode === 'script' ? '예: 키보드 WASD로 조종하는 스크립트 만들어줘 (Enter 보내기 · Shift+Enter 줄바꿈)' : '예: 물건을 집어 옆으로 옮기는 동작 만들어줘 (Enter 보내기 · Shift+Enter 줄바꿈)' }) as HTMLTextAreaElement;
+  const input = h('textarea', { class: 'input ai-input', rows: 2, placeholder: lb.placeholder ?? (o.mode === 'script' ? '예: 키보드 WASD로 조종하는 스크립트 만들어줘 (Enter 보내기 · Shift+Enter 줄바꿈)' : '예: 물건을 집어 옆으로 옮기는 동작 만들어줘 (Enter 보내기 · Shift+Enter 줄바꿈)') }) as HTMLTextAreaElement;
   const sendBtn = h('button', { class: 'btn primary small' }, '보내기');
   const modelSel = h('select', { class: 'input', tip: 'Claude 모델 (기본: Claude Code 설정을 따름)' },
     ...[['', '기본 모델'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']].map(([v, l]) => h('option', { value: v, selected: (localStorage.getItem('aiModel') || '') === v }, l))) as HTMLSelectElement;
@@ -75,8 +83,8 @@ export function aiChat(o: AiChatOpts): HTMLElement {
     clear(list);
     if (!msgs.length) {
       list.appendChild(h('div', { class: 'ai-empty muted small' },
-        h('p', null, o.mode === 'script' ? '원하는 동작을 말로 설명하면 Claude가 지금 모델(MJCF·액추에이터)을 보고 컨트롤러 스크립트를 만듭니다. 스크립트 탭의 지금 코드를 고쳐 달라고 해도 됩니다.'
-          : '원하는 동작을 말로 설명하면 Claude가 자세 타임라인과 키보드 매핑을 만듭니다. 적용하면 아래 목록이 바뀌고, 그대로 고칠 수 있습니다.'),
+        h('p', null, lb.intro ?? (o.mode === 'script' ? '원하는 동작을 말로 설명하면 Claude가 지금 모델(MJCF·액추에이터)을 보고 컨트롤러 스크립트를 만듭니다. 스크립트 탭의 지금 코드를 고쳐 달라고 해도 됩니다.'
+          : '원하는 동작을 말로 설명하면 Claude가 자세 타임라인과 키보드 매핑을 만듭니다. 적용하면 아래 목록이 바뀌고, 그대로 고칠 수 있습니다.')),
         h('div', { class: 'ai-examples' }, ...o.examples.map((e) => h('button', { class: 'chip', onclick: () => { input.value = e; input.focus(); } }, e)))));
     }
     msgs.forEach((m, i) => {
@@ -85,11 +93,12 @@ export function aiChat(o: AiChatOpts): HTMLElement {
       body.innerHTML = renderMarkdown(m.text || '…');
       const box = h('div', { class: 'ai-msg bot' + (m.error ? ' err' : '') }, body);
       if (m.block != null) {
-        const chk = m.check === undefined ? h('span', { class: 'muted small' }, '시험 실행 중…')
-          : m.check === null ? h('span', { class: 'ai-ok small' }, '✓ 시험 실행 통과') : h('span', { class: 'ai-bad small', tip: m.check }, '⚠ ' + m.check.slice(0, 140));
+        const chk = m.check === undefined ? h('span', { class: 'muted small' }, lb.checking ?? '시험 실행 중…')
+          : m.check === null ? h('span', { class: 'ai-ok small' }, lb.ok ?? '✓ 시험 실행 통과') : h('span', { class: 'ai-bad small', tip: m.check }, '⚠ ' + m.check.slice(0, 140));
         box.appendChild(h('div', { class: 'row gap wrap ai-acts' },
-          h('button', { class: 'btn small primary', onclick: () => o.apply(m.block!, true) }, o.mode === 'script' ? '▶ 넣고 실행' : '▶ 적용하고 실행'),
-          h('button', { class: 'btn small', onclick: () => o.apply(m.block!, false) }, o.mode === 'script' ? '에디터에 넣기' : '적용만'),
+          h('button', { class: 'btn small primary', onclick: () => o.apply(m.block!, true) }, lb.run ?? (o.mode === 'script' ? '▶ 넣고 실행' : '▶ 적용하고 실행')),
+          h('button', { class: 'btn small', onclick: () => o.apply(m.block!, false) }, lb.only ?? (o.mode === 'script' ? '에디터에 넣기' : '적용만')),
+          o.summary ? h('span', { class: 'muted small' }, o.summary(m.block) ?? '') : null,
           chk));
       }
       if (m.meta) box.appendChild(h('div', { class: 'muted small ai-meta' }, m.meta));
@@ -144,13 +153,13 @@ export function aiChat(o: AiChatOpts): HTMLElement {
       clearInterval(tick); busy = null; sendBtn.textContent = '보내기';
     }
     if (!bot.error) {
-      const blk = codeBlock(bot.text, lang);
+      const blk = extract(bot.text);
       if (blk != null) {
         bot.block = blk; render();
         bot.check = await o.check(blk);
         if (bot.check && autoFix.checked && fixTries < 2) {
           fixTries++; render();
-          return send(`앱에서 이 코드를 시험 실행했더니 문제가 있습니다:\n${bot.check}\n원인을 한 줄로 말하고, 고친 전체 코드를 다시 주세요.`, true);
+          return send(`${o.mode === 'mjcf' ? '앱에서 이 수정을 적용해 컴파일했더니' : '앱에서 이 코드를 시험 실행했더니'} 문제가 있습니다:\n${bot.check}\n원인을 한 줄로 말하고, ${o.mode === 'mjcf' ? '지금 파일(수정 전 원문) 기준으로 고친 수정 블록 전체' : '고친 전체 코드'}를 다시 주세요.`, true);
         }
       }
     }
@@ -167,6 +176,6 @@ export function aiChat(o: AiChatOpts): HTMLElement {
   return h('div', { class: 'ai-chat' }, statusEl, list,
     h('div', { class: 'ai-compose' }, input, sendBtn),
     h('div', { class: 'row gap wrap small' }, modelSel,
-      h('label', { class: 'check', tip: '답의 코드를 앱이 몇 초 시험 실행해서 오류가 나면 자동으로 다시 고쳐 달라고 합니다 (최대 2번)' }, autoFix, h('span', null, '오류 나면 자동으로 고치기')),
+      h('label', { class: 'check', tip: o.mode === 'mjcf' ? '답의 수정을 앱이 적용·컴파일해 보고 오류가 나면 자동으로 다시 고쳐 달라고 합니다 (최대 2번)' : '답의 코드를 앱이 몇 초 시험 실행해서 오류가 나면 자동으로 다시 고쳐 달라고 합니다 (최대 2번)' }, autoFix, h('span', null, '오류 나면 자동으로 고치기')),
       clearBtn));
 }

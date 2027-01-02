@@ -1,6 +1,6 @@
 // MuJoCo Studio ↔ Claude Code 연결 다리 (이 컴퓨터 안에서만 동작).
-// 플레이그라운드의 🤖 AI 창이 여기로 요청을 보내면, 설치된 Claude Code CLI(`claude -p`)를 도구 없이 실행해
-// 컨트롤러 스크립트나 동작 만들기 데이터를 만들고, 답을 실시간으로 돌려줍니다.
+// 플레이그라운드·MJCF 에디터의 🤖 AI 창이 여기로 요청을 보내면, 설치된 Claude Code CLI(`claude -p`)를 도구 없이 실행해
+// 컨트롤러 스크립트, 동작 만들기 데이터, MJCF 수정안을 만들고, 답을 실시간으로 돌려줍니다.
 //
 //   node tools/ai-bridge.mjs            (MuJoCoStudio.bat 가 자동으로 띄움)
 //   환경 변수: MJS_AI_PORT (기본 47321), MJS_AI_MODEL (예: sonnet, opus — 기본은 Claude Code 설정)
@@ -34,6 +34,28 @@ const COMMON = `너는 MuJoCo Studio(브라우저 MuJoCo 시뮬레이터)의 플
 답의 맨 앞에 무엇을 만들었는지 1~3줄로 설명하고, 그 다음에 형식에 맞는 코드 블록을 정확히 하나만 낸다. 코드 블록 뒤에는 필요하면 사용 방법(키 등)을 짧게 덧붙인다.
 사용자가 질문만 하면(만들어 달라는 요청이 아니면) 코드 블록 없이 답해도 된다.
 앱이 네 답을 받아 시뮬레이션으로 몇 초 돌려 보고, 오류가 나면 오류 메시지를 다시 보낸다. 그때는 원인을 한 줄로 말하고 고친 전체 코드를 다시 낸다.`;
+const MJCF_COMMON = `너는 MuJoCo Studio(브라우저 MuJoCo 시뮬레이터)의 MJCF 에디터 안에 들어 있는 모델 편집 도우미다.
+사용자는 한국어로 요청하고, 너도 한국어로 짧고 분명하게 답한다. 도구는 쓸 수 없다. 사용자가 보낸 지금 파일 원문, 프로젝트 파일 목록, 컴파일 결과, 선택한 요소만 근거로 삼는다.
+요청대로 모델(MJCF)을 고친다: 형상·크기·색·질량 바꾸기, 바디·관절·액추에이터·센서 추가/삭제, 다리·팔 늘리기, 관절 범위·감쇠·마찰, 옵션, 키프레임 등.
+규칙
+- MuJoCo 3.x(4.1) MJCF 로 유효해야 한다. 요소·속성 이름을 지어내지 않는다.
+- 파일 목록에 없는 메시·텍스처 파일을 쓰지 않는다. 새 형상은 기본 도형(box, sphere, capsule, cylinder, ellipsoid)으로 만든다.
+- <compiler angle> 를 확인한다: 없으면 기본은 degree 다. euler·axisangle·관절 range 값을 그 단위로 쓴다. pos 는 부모 바디 기준이다.
+- 이름은 겹치지 않게 짓고, 이름을 바꾸거나 지우면 그 이름을 쓰는 actuator·sensor·tendon·equality·contact·keyframe 도 함께 고친다.
+- 관절이나 바디를 더하고 빼면 <keyframe> 의 qpos/ctrl 길이도 맞춘다(모르겠으면 키프레임을 지운다고 말한다).
+- 요청에 없는 부분은 건드리지 않는다. 모델로 불가능하거나 모호하면 그렇게 말하고, 가장 그럴듯한 해석으로 만든 뒤 가정한 점을 밝힌다.
+답의 맨 앞에 무엇을 바꿨는지 1~4줄로 설명하고, 그 다음에 아래 형식의 코드 블록을 정확히 하나만 낸다. 질문만 하면(고쳐 달라는 요청이 아니면) 코드 블록 없이 답한다.
+앱이 네 수정을 지금 파일에 적용해 컴파일해 보고, 실패하면 오류를 다시 보낸다. 그때는 원인을 한 줄로 말하고 수정 전 원문 기준의 고친 수정 블록 전체를 다시 낸다.`;
+const MJCF_FORMAT = `## 답 형식: 찾아 바꾸기 블록
+\`\`\`mjcf-edit 블록 하나 안에 아래 단위를 필요한 만큼 차례로 넣는다:
+<<<<<<< FIND
+(지금 파일에서 그대로 복사한 연속된 줄들 — 파일 안에서 딱 한 곳에만 나오도록 앞뒤 줄을 충분히 넣는다)
+=======
+(그 자리에 들어갈 새 줄들 — 비우면 지운다)
+>>>>>>> REPLACE
+- FIND 는 한 글자도 바꾸지 말고 원문 그대로 복사한다(들여쓰기 포함). 생략 표시(...)를 쓰지 않는다.
+- 단위들은 앞에서부터 차례로 적용되며 서로 겹치면 안 된다. 어떤 요소 안에 새 요소를 넣을 때는 그 근처의 기존 줄을 FIND 로 잡고, REPLACE 에 그 줄과 새 줄을 함께 쓴다.
+- 파일 대부분을 바꾸거나 새 모델을 처음부터 만들 때만, 대신 \`\`\`xml 블록에 파일 전체를 넣는다(생략 금지).`;
 const MODES = {
   script: `## 답 형식: 컨트롤러 스크립트
 \`\`\`js 블록 하나에 완전한 스크립트 전체를 넣는다 (부분 수정·생략 금지). 맨 위에 // @name, // @desc, (키를 쓰면) // @keys 머리 주석을 단다.
@@ -97,7 +119,7 @@ const readBody = (req) => new Promise((ok, bad) => {
 let seq = 0;
 async function ask(req, res) {
   const b = await readBody(req);
-  const mode = b.mode === 'builder' ? 'builder' : 'script';
+  const mode = b.mode === 'builder' ? 'builder' : b.mode === 'mjcf' ? 'mjcf' : 'script';
   const model = typeof b.model === 'string' && /^[\w.\-[\]]{1,60}$/.test(b.model) ? b.model : DEFAULT_MODEL;
   const history = Array.isArray(b.history) ? b.history.slice(-12) : [];
   const prompt = [
@@ -107,7 +129,7 @@ async function ask(req, res) {
   ].join('\n');
   const id = ++seq;
   const sysFile = path.join(WORK, `system-${process.pid}-${id}.md`);
-  fs.writeFileSync(sysFile, COMMON + '\n\n' + MODES[mode]);
+  fs.writeFileSync(sysFile, mode === 'mjcf' ? MJCF_COMMON + '\n\n' + MJCF_FORMAT : COMMON + '\n\n' + MODES[mode]);
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
     '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt-file', sysFile];
   if (model) args.push('--model', model);
